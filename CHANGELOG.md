@@ -1,5 +1,25 @@
 # Changelog
 
+## [0.19.3](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.2...v0.19.3) (2026-12-04)
+
+
+### Bug Fixes
+
+* **go:** Update image golang (5f1b98f → 6c84d96) ([#460](https://github.com/maverickd650-labs/rss2discord/issues/460)) ([9c0ba9e](https://github.com/maverickd650-labs/rss2discord/commit/9c0ba9e2cf6234b4a3fcc6b69257869cfcd227f4))
+
+
+### Continuous Integration
+
+* **github-action:** Update action jdx/mise-action (v5.3.0 → v5.4.0) ([#463](https://github.com/maverickd650-labs/rss2discord/issues/463)) ([856ad51](https://github.com/maverickd650-labs/rss2discord/commit/856ad51a444f2a2d950c62b0dbd382c5ad8e61e3))
+
+
+### Miscellaneous Chores
+
+* **deps:** lock file maintenance ([#459](https://github.com/maverickd650-labs/rss2discord/issues/459)) ([ecf84fe](https://github.com/maverickd650-labs/rss2discord/commit/ecf84fe1b021d63a051e70e88075708fa330caf5))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.34.0 → v2.35.0) ([#464](https://github.com/maverickd650-labs/rss2discord/issues/464)) ([d251d7f](https://github.com/maverickd650-labs/rss2discord/commit/d251d7fec0d0c5ed0ade37ffc59031bfdf62d949))
+* **deps:** Update opentelemetry-go monorepo (v1.47.0 → v1.48.0) ([#465](https://github.com/maverickd650-labs/rss2discord/issues/465)) ([2ed27c5](https://github.com/maverickd650-labs/rss2discord/commit/2ed27c54ddf85bf636db0756a7081d2a9b1b6cc8))
+* **github-release:** Update release github:go-gremlins/gremlins (0.6.0 → v0.7.0) ([#462](https://github.com/maverickd650-labs/rss2discord/issues/462)) ([b4ea3e7](https://github.com/maverickd650-labs/rss2discord/commit/b4ea3e7e824a10b4237f5280381f5f2d751f744b))
+
 ## [0.19.2](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.1...v0.19.2) (2026-11-26)
 
 
