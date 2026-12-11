@@ -1,5 +1,45 @@
 # Changelog
 
+## [0.20.0](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.2...v0.20.0) (2026-12-11)
+
+
+### Features
+
+* **deps:** update dependency promtool (3.16.0 → 3.17.0) ([#482](https://github.com/maverickd650-labs/rss2discord/issues/482)) ([f01cddf](https://github.com/maverickd650-labs/rss2discord/commit/f01cddf2d4e4d3fb32f56f0edce20655d5a7518a))
+
+
+### Bug Fixes
+
+* **deps:** update dependency kubectl (1.37.3 → 1.37.4) ([#478](https://github.com/maverickd650-labs/rss2discord/issues/478)) ([2046e6e](https://github.com/maverickd650-labs/rss2discord/commit/2046e6e92cd8b888cf4da4d7190ab0c367192347))
+* **go:** Update Go toolchain ([#471](https://github.com/maverickd650-labs/rss2discord/issues/471)) ([53670d6](https://github.com/maverickd650-labs/rss2discord/commit/53670d6cc5fb67639f9dcad47fd6164fdae2f7a3))
+* **go:** Update image golang (5f1b98f → 6c84d96) ([#460](https://github.com/maverickd650-labs/rss2discord/issues/460)) ([9c0ba9e](https://github.com/maverickd650-labs/rss2discord/commit/9c0ba9e2cf6234b4a3fcc6b69257869cfcd227f4))
+* **go:** Update image golang (a9a4851 → 69a6673) ([#481](https://github.com/maverickd650-labs/rss2discord/issues/481)) ([05e3bcc](https://github.com/maverickd650-labs/rss2discord/commit/05e3bcc7cb581e998a5b01b16beb1f1e7319c65e))
+* **go:** Update image golang (d5a38a7 → a9a4851) ([#472](https://github.com/maverickd650-labs/rss2discord/issues/472)) ([7b3ed61](https://github.com/maverickd650-labs/rss2discord/commit/7b3ed6132fb0ad494938558fcb8ecbced9d4310a))
+
+
+### Continuous Integration
+
+* **github-action:** Update action googleapis/release-please-action (v5.0.0 → v5.0.1) ([#473](https://github.com/maverickd650-labs/rss2discord/issues/473)) ([fc5b6cd](https://github.com/maverickd650-labs/rss2discord/commit/fc5b6cd54cdddae9eac5c3a619c526b01feef92e))
+* **github-action:** Update action jdx/mise-action (v5.3.0 → v5.4.0) ([#463](https://github.com/maverickd650-labs/rss2discord/issues/463)) ([856ad51](https://github.com/maverickd650-labs/rss2discord/commit/856ad51a444f2a2d950c62b0dbd382c5ad8e61e3))
+* **github-action:** Update action jdx/mise-action (v5.4.0 → v5.5.0) ([#466](https://github.com/maverickd650-labs/rss2discord/issues/466)) ([a9753a9](https://github.com/maverickd650-labs/rss2discord/commit/a9753a944901c10afb31e9c17e1cb1f951a2cae5))
+* **github-action:** Update action jdx/mise-action (v5.5.0 → v5.6.0) ([#477](https://github.com/maverickd650-labs/rss2discord/issues/477)) ([b08e75f](https://github.com/maverickd650-labs/rss2discord/commit/b08e75fe635ae0631801660cc0c32d3f70f5c935))
+* **lint:** Update golangci-lint ([#479](https://github.com/maverickd650-labs/rss2discord/issues/479)) ([21d7b0b](https://github.com/maverickd650-labs/rss2discord/commit/21d7b0b9b115f141a56396fb20039a4b7f4a17d2))
+
+
+### Miscellaneous Chores
+
+* **deps:** lock file maintenance ([#459](https://github.com/maverickd650-labs/rss2discord/issues/459)) ([ecf84fe](https://github.com/maverickd650-labs/rss2discord/commit/ecf84fe1b021d63a051e70e88075708fa330caf5))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.34.0 → v2.35.0) ([#464](https://github.com/maverickd650-labs/rss2discord/issues/464)) ([d251d7f](https://github.com/maverickd650-labs/rss2discord/commit/d251d7fec0d0c5ed0ade37ffc59031bfdf62d949))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.35.0 → v2.36.0) ([#474](https://github.com/maverickd650-labs/rss2discord/issues/474)) ([74cbf2e](https://github.com/maverickd650-labs/rss2discord/commit/74cbf2e932fe8d248369614b569a98714ded5303))
+* **deps:** Update module github.com/onsi/gomega (v1.44.0 → v1.45.0) ([#475](https://github.com/maverickd650-labs/rss2discord/issues/475)) ([7fbde2a](https://github.com/maverickd650-labs/rss2discord/commit/7fbde2aab3c3fb3c34d4c4bde7c3144af1931741))
+* **deps:** Update module go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp (v0.72.0 → v0.73.0) ([#467](https://github.com/maverickd650-labs/rss2discord/issues/467)) ([d9f9819](https://github.com/maverickd650-labs/rss2discord/commit/d9f98193718a0ee312e4619787cf6d4bc1c55907))
+* **deps:** Update module golang.org/x/net (v0.63.0 → v0.65.0) ([#476](https://github.com/maverickd650-labs/rss2discord/issues/476)) ([ec49330](https://github.com/maverickd650-labs/rss2discord/commit/ec49330fb582dec9ae12dbe023133ee4052f0b0c))
+* **deps:** Update module golang.org/x/tools (v0.53.0 → v0.54.0) ([#480](https://github.com/maverickd650-labs/rss2discord/issues/480)) ([a8e7c85](https://github.com/maverickd650-labs/rss2discord/commit/a8e7c854e1b82df51f344c55371d845250032676))
+* **deps:** Update module k8s.io/utils (ca04ba5 → 229abab) ([#469](https://github.com/maverickd650-labs/rss2discord/issues/469)) ([01a57df](https://github.com/maverickd650-labs/rss2discord/commit/01a57dfea0486ae9a64b9b407d5bb2015c066315))
+* **deps:** Update opentelemetry-go monorepo (v1.47.0 → v1.48.0) ([#465](https://github.com/maverickd650-labs/rss2discord/issues/465)) ([2ed27c5](https://github.com/maverickd650-labs/rss2discord/commit/2ed27c54ddf85bf636db0756a7081d2a9b1b6cc8))
+* **github-release:** Update release github:go-gremlins/gremlins (0.6.0 → v0.7.0) ([#462](https://github.com/maverickd650-labs/rss2discord/issues/462)) ([b4ea3e7](https://github.com/maverickd650-labs/rss2discord/commit/b4ea3e7e824a10b4237f5280381f5f2d751f744b))
+* **github-release:** Update release helm (4.3.2 → 4.3.3) ([#470](https://github.com/maverickd650-labs/rss2discord/issues/470)) ([8d0e158](https://github.com/maverickd650-labs/rss2discord/commit/8d0e1582c7685fbc3846bce92d1d0e1c2e15936e))
+
 ## [0.19.2](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.1...v0.19.2) (2026-11-26)
 
 
