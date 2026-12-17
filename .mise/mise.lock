@@ -50,50 +50,51 @@ url_api = "https://api.github.com/repos/sigstore/cosign/releases/assets/79328412
 provenance = "cosign"
 
 [[tools."github:go-gremlins/gremlins"]]
-version = "0.7.0"
+version = "0.9.2"
 backend = "github:go-gremlins/gremlins"
-specifiers = ["v0.7.0"]
+specifiers = ["v0.9.2"]
 
 [tools."github:go-gremlins/gremlins"."platforms.linux-arm64"]
-checksum = "sha256:4aa8b314bee05faba5eabd237d4f2989e3da168a4f1d21f479b01c9fea7df169"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979123"
+checksum = "sha256:766317ba80ec094db7f1a2d0ea2ff6a5b7f9587012b9cc10017f8d2b0f1443d9"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556218"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.linux-arm64-musl"]
-checksum = "sha256:4aa8b314bee05faba5eabd237d4f2989e3da168a4f1d21f479b01c9fea7df169"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_linux_arm64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979123"
+checksum = "sha256:766317ba80ec094db7f1a2d0ea2ff6a5b7f9587012b9cc10017f8d2b0f1443d9"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_linux_arm64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556218"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.linux-x64"]
-checksum = "sha256:fea655ddc0719109637698dae8bdca4b7d286e6d3975d7db8666fac2a2664686"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979188"
+checksum = "sha256:51a3e4e62d8b4ab62026464202a96a9c2e1ccc08737b3e79e2e9c78313e09686"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556230"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.linux-x64-musl"]
-checksum = "sha256:fea655ddc0719109637698dae8bdca4b7d286e6d3975d7db8666fac2a2664686"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_linux_amd64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979188"
+checksum = "sha256:51a3e4e62d8b4ab62026464202a96a9c2e1ccc08737b3e79e2e9c78313e09686"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_linux_amd64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556230"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.macos-arm64"]
-checksum = "sha256:38b70286ad1c6aa7eaeac71c3c874f989bced701bc5258b2ee5a9e8779e43a5a"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_darwin_arm64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979122"
+checksum = "sha256:667c2f90341a474d616f6057cd474d3a4201bdd69acbb5cc0708f1f3da72365b"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_darwin_arm64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556227"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.macos-x64"]
-checksum = "sha256:ef057b4e62c05ce3c3deebb9568506de18d5139057f6732ed749613110f9a8c6"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_darwin_amd64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979205"
+checksum = "sha256:413df33fcae5915d682afe55c8f743628955fb8e03d7eb5c927c55ee6469bc51"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_darwin_amd64.tar.gz"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556284"
+provenance = "github-attestations"
 
 [tools."github:go-gremlins/gremlins"."platforms.windows-x64"]
-checksum = "sha256:80df96b7850d76b208675fb5ea59a0cb9ac10a209d86f145d4502e6cf2330fd9"
-checksum_source = "mise-versions"
-url = "https://github.com/go-gremlins/gremlins/releases/download/v0.7.0/gremlins_0.7.0_windows_amd64.tar.gz"
-url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/815979121"
+checksum = "sha256:3653c528d45ee76e412138d7812ee017718e0ea03d2112d38776c896435f8f47"
+url = "https://github.com/go-gremlins/gremlins/releases/download/v0.9.2/gremlins_0.9.2_windows_amd64.zip"
+url_api = "https://api.github.com/repos/go-gremlins/gremlins/releases/assets/894556339"
+provenance = "github-attestations"
 
 [[tools.go]]
 version = "1.27.5"
