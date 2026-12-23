@@ -239,5 +239,25 @@
       ],
       enabled: false,
     },
+    {
+      // A new Kubernetes minor can break controller-runtime's current release
+      // (v0.38 did). Tick the box on the Dependency Dashboard once a
+      // controller-runtime release supports it. Patches still flow normally.
+      description: 'Hold Kubernetes library minor updates for approval until controller-runtime supports them',
+      matchManagers: [
+        'gomod',
+      ],
+      matchPackageNames: [
+        'k8s.io/api',
+        'k8s.io/apiextensions-api',
+        'k8s.io/apiextensions-apiserver',
+        'k8s.io/apimachinery',
+        'k8s.io/client-go',
+      ],
+      matchUpdateTypes: [
+        'minor',
+      ],
+      dependencyDashboardApproval: true,
+    },
   ],
 }
