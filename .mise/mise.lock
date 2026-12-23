@@ -258,6 +258,7 @@ url_api = "https://api.github.com/repos/kubernetes-sigs/kind/releases/assets/531
 version = "4.16.0"
 backend = "aqua:kubernetes-sigs/kubebuilder"
 specifiers = ["4.16.0"]
+unsupported_platforms = ["windows-x64"]
 
 [tools.kubebuilder."platforms.linux-arm64"]
 checksum = "sha256:6833432c8faab62d2ca6b583f32c88b0a3d1b7264562739c202084c996a55845"
