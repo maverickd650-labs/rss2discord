@@ -120,8 +120,9 @@ func FuzzStatusClamps(f *testing.F) {
 		if hasUnstorableRune(got) {
 			t.Fatalf("clampText(%q, %d) kept a character the API server rejects: %q", input, budget, got)
 		}
-		if len(input) <= budget && !hasUnstorableRune(input) && got != input {
-			t.Fatalf("clampText(%q, %d) altered input that already fit: %q", input, budget, got)
+		storable := len(input) <= budget && !hasUnstorableRune(input)
+		if storable && got != input {
+			t.Fatalf("clampText(%q, %d) altered input that was already storable: %q", input, budget, got)
 		}
 
 		mark := clampWatermark(input)
