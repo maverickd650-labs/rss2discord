@@ -60,11 +60,10 @@ func TestParseBody_AcceptsABodyExactlyAtTheCap(t *testing.T) {
 // still read, so the connection is reused by the next poll.
 func TestFetchEntries_ReusesTheConnection(t *testing.T) {
 	remotes := map[string]bool{}
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		remotes[r.RemoteAddr] = true
 		_, _ = io.WriteString(w, smallFeed+strings.Repeat("\n", 1<<20))
 	}))
-	defer srv.Close()
 	c := NewClient(srv.Client())
 	for range 3 {
 		if _, err := c.FetchEntries(t.Context(), srv.URL, CacheValidators{}); err != nil {

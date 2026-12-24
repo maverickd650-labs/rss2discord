@@ -20,6 +20,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -103,6 +104,74 @@ var _ = Describe("Status writes with values the API server would reject", func()
 				Expect(fs.LastError).To(HaveSuffix("a\ufffdb\ufffdc\ufffdd"))
 			}),
 	)
+})
+
+// killedFetcher is a cannedFetcher whose fetch of killAt stands for the pod being
+// killed: it calls onKill once the feeds ahead of it have been handled.
+type killedFetcher struct {
+	cannedFetcher
+	killAt string
+	onKill func()
+}
+
+func (f killedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	if url == f.killAt {
+		f.onKill()
+	}
+	return f.cannedFetcher.FetchEntries(ctx, url, v)
+}
+
+// A pod killed part-way through a pass never settles it. What it had posted must
+// already be on the API server, or the next pod posts it again.
+var _ = Describe("A pod killed while later feeds are still being fetched", func() {
+	It("should leave what it posted recorded, so the next pod doesn't post it again", func() {
+		const (
+			name      = "test-feedgroup-killed"
+			postedURL = "https://posted.example.com/feed.xml"
+			slowURL   = "https://slow.example.com/feed.xml"
+		)
+		key := types.NamespacedName{Name: name, Namespace: testNamespace}
+		createWebhookSecret(ctx, name, "https://discord.com/api/webhooks/1/token")
+		Expect(k8sClient.Create(ctx, newTestFeedGroupFeeds(testGroup{name: name, secret: name}, []rss2discordv1beta1.FeedSpec{
+			{Name: "posted", URL: postedURL},
+			{Name: "slow", URL: slowURL},
+		}))).To(Succeed())
+		feeds := cannedFetcher{
+			postedURL: {result: rss.FetchResult{Entries: []rss.Entry{guidEntry("posted", 0)}}},
+			slowURL:   {result: rss.FetchResult{Entries: []rss.Entry{guidEntry("slow", 0)}}},
+		}
+		newPod := func(fetcher FeedFetcher, sender MessageSender) *FeedGroupReconciler {
+			r := newTestReconciler(nil)
+			r.RSSClient = fetcher
+			r.DiscordClientBuilder = func(string) MessageSender { return sender }
+			return r
+		}
+
+		By("killing the first pod once the first feed's post is saved")
+		saved := make(chan rss2discordv1beta1.FeedGroup, 1)
+		killed := newPod(killedFetcher{cannedFetcher: feeds, killAt: slowURL, onKill: func() {
+			defer GinkgoRecover()
+			var fg rss2discordv1beta1.FeedGroup
+			Eventually(func(g Gomega) {
+				g.Expect(k8sClient.Get(ctx, key, &fg)).To(Succeed())
+				g.Expect(fg.Status.Feeds).To(HaveLen(2))
+				g.Expect(fg.Status.Feeds[0].LastSent).NotTo(BeEmpty())
+			}).Should(Succeed())
+			saved <- fg
+			runtime.Goexit()
+		}}, &fakeSender{})
+		go func() { _, _ = reconcileFeedGroup(ctx, killed, name) }()
+		var fg rss2discordv1beta1.FeedGroup
+		Eventually(saved).Should(Receive(&fg))
+		Expect(fg.Status.ObservedGeneration).To(BeZero(), "the pass was not settled, so the spec change must stay pending")
+		Expect(fg.Status.Feeds[1].LastChecked).To(BeNil())
+
+		By("reconciling with the next pod")
+		next := &fakeSender{}
+		_, err := reconcileFeedGroup(ctx, newPod(feeds, next), name)
+		Expect(err).NotTo(HaveOccurred())
+		Expect(next.sent).To(HaveLen(1), "only the slow feed's entry is still to be posted")
+	})
 })
 
 // withValidators is a fetch of one entry with the given cache validators.

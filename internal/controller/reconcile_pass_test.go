@@ -23,6 +23,11 @@ import (
 	"testing"
 	"time"
 
+	"k8s.io/apimachinery/pkg/runtime"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
+
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
 	"github.com/maverickd650-labs/rss2discord/internal/discord"
 	"github.com/maverickd650-labs/rss2discord/internal/rss"
@@ -66,14 +71,18 @@ func passGroup(t *testing.T, name string) *v1beta1.FeedGroup {
 
 var passNow = time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
 
+// testPass is a pass over fg at passNow, without Events or checkpoints.
+func testPass(fg *v1beta1.FeedGroup, fetcher FeedFetcher, sender MessageSender) groupPass {
+	return groupPass{group: fg, fetcher: fetcher, sender: sender, cadence: cadenceOf(&fg.Spec), now: passNow}
+}
+
 // A Discord rate limit stops the fold: every feed shares the webhook, so the
 // feeds after the 429 are not attempted, and the verdict carries the wait.
 func TestReconcilePass_RateLimitStopsLaterFeeds(t *testing.T) {
 	fg := passGroup(t, "fg-ratelimit")
 	sender := &fakeSender{results: []error{&discord.RateLimitError{RetryAfter: 7 * time.Second}}}
 
-	verdict, plan := reconcilePass(t.Context(), fg, &urlFetcher{result: oneEntryFetch()}, sender, nil,
-		cadenceOf(&fg.Spec), passNow, false)
+	verdict, plan := reconcilePass(t.Context(), testPass(fg, &urlFetcher{result: oneEntryFetch()}, sender))
 
 	if verdict.retryAfter != 7*time.Second || !verdict.retry {
 		t.Fatalf("verdict = %+v, want a retry after 7s", verdict)
@@ -106,7 +115,7 @@ func TestReconcilePass_WithoutRateLimitEveryFeedIsProcessed(t *testing.T) {
 	sender := &fakeSender{}
 	fetcher := &urlFetcher{result: oneEntryFetch()}
 
-	verdict, _ := reconcilePass(t.Context(), fg, fetcher, sender, nil, cadenceOf(&fg.Spec), passNow, false)
+	verdict, _ := reconcilePass(t.Context(), testPass(fg, fetcher, sender))
 
 	if verdict != (attemptVerdict{}) {
 		t.Fatalf("verdict = %+v, want none", verdict)
@@ -116,6 +125,69 @@ func TestReconcilePass_WithoutRateLimitEveryFeedIsProcessed(t *testing.T) {
 	}
 	if got := feedStatusFor(fg, testFeedName(passFeedB)).LastChecked; got == nil || !got.Time.Equal(passNow) {
 		t.Errorf("LastChecked = %v, want the pass's now", got)
+	}
+}
+
+// A pass is checkpointed after each feed that posted, while feeds are left to
+// handle: with nothing posted there is nothing to lose, and after the last feed
+// the caller settles at once.
+func TestReconcilePass_CheckpointsAfterFeedsThatPosted(t *testing.T) {
+	rateLimited := &discord.RateLimitError{RetryAfter: time.Second}
+	tests := []struct {
+		name string
+		// sends are the results of feed-a's and feed-b's one send each.
+		sends []error
+		want  int
+	}{
+		{name: "both feeds post", sends: []error{nil, nil}, want: 1},
+		{name: "only the last feed posts", sends: []error{errInternalServer, nil}},
+		{name: "a rate limit ends the pass", sends: []error{rateLimited}},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fg := passGroup(t, "fg-checkpoint")
+			sender := &fakeSender{results: tc.sends}
+			pass := testPass(fg, &urlFetcher{result: oneEntryFetch()}, sender)
+			got := 0
+			pass.checkpoint = func(context.Context) {
+				got++
+				if a := feedStatusFor(fg, testFeedName(passFeedA)); len(a.LastSent) == 0 || len(sender.sent) != 1 {
+					t.Errorf("checkpointed after %d sends with feed-a's LastSent = %v, want its post recorded before feed-b's", len(sender.sent), a.LastSent)
+				}
+			}
+
+			reconcilePass(t.Context(), pass)
+
+			if got != tc.want {
+				t.Fatalf("checkpointed %d times, want %d", got, tc.want)
+			}
+		})
+	}
+}
+
+// A checkpoint that fails is not the last word: the record it was to save is
+// still written, and any failure reported, when the pass is settled.
+func TestCheckpoint_FailedWriteIsRetriedBySettlement(t *testing.T) {
+	fg := passGroup(t, "fg-checkpoint-fails")
+	writes, failures := 0, 1
+	r := &FeedGroupReconciler{Client: interceptor.NewClient(fake.NewClientBuilder().Build(), interceptor.Funcs{
+		SubResourceApply: func(context.Context, client.Client, string, runtime.ApplyConfiguration, ...client.SubResourceApplyOption) error {
+			if writes++; writes <= failures {
+				return errInternalServer
+			}
+			return nil
+		},
+	})}
+	gs := r.openGroupSync(fg)
+	pass := testPass(fg, &urlFetcher{result: oneEntryFetch()}, &fakeSender{})
+	pass.checkpoint = gs.checkpoint
+
+	verdict, plan := reconcilePass(t.Context(), pass)
+	if _, err := gs.settlePass(t.Context(), plan, verdict); err != nil {
+		t.Fatalf("settlePass error: %v", err)
+	}
+	if writes != 2 {
+		t.Fatalf("%d status writes, want the failed checkpoint and the settlement", writes)
 	}
 }
 
@@ -176,7 +248,9 @@ func TestReconcilePass_PlansWhichFeedsAreFetched(t *testing.T) {
 			}
 			fetcher := &urlFetcher{result: rss.FetchResult{}}
 
-			_, plan := reconcilePass(t.Context(), fg, fetcher, &fakeSender{}, nil, cadenceOf(&fg.Spec), passNow, tc.force)
+			pass := testPass(fg, fetcher, &fakeSender{})
+			pass.force = tc.force
+			_, plan := reconcilePass(t.Context(), pass)
 
 			slices.Sort(fetcher.fetched)
 			if !slices.Equal(fetcher.fetched, tc.wantFetched) {
