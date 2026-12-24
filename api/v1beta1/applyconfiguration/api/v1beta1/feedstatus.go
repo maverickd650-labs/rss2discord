@@ -83,7 +83,8 @@ type FeedStatusApplyConfiguration struct {
 	RetryCount *int32 `json:"retryCount,omitempty"`
 	// backoffUntil is a timestamp before which this feed should not be fetched
 	// again. Set on permanent fetch failures using exponential backoff starting
-	// from Spec.RetryInterval, capped at 6h.
+	// from Spec.RetryInterval, capped at 6h, and when the feed's server answers
+	// 429 or 503 with a Retry-After header, capped at 24h.
 	BackoffUntil *metav1.Time `json:"backoffUntil,omitempty"`
 	// rejection is the entry Discord is rejecting (HTTP 400) and holding up
 	// this feed with. Cleared with retryCount.

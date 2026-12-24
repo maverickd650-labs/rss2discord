@@ -764,7 +764,8 @@ spec:
                       description: |-
                         backoffUntil is a timestamp before which this feed should not be fetched
                         again. Set on permanent fetch failures using exponential backoff starting
-                        from Spec.RetryInterval, capped at 6h.
+                        from Spec.RetryInterval, capped at 6h, and when the feed's server answers
+                        429 or 503 with a Retry-After header, capped at 24h.
                       format: date-time
                       type: string
                     conditions:

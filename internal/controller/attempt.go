@@ -27,6 +27,7 @@ import (
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
 	"github.com/maverickd650-labs/rss2discord/internal/discord"
+	"github.com/maverickd650-labs/rss2discord/internal/rss"
 )
 
 // attemptKind is what happened in one step of processing a feed. Every kind
@@ -263,6 +264,8 @@ func (run feedRun) newAttempt(fs *v1beta1.FeedStatus) feedAttempt {
 // RetryInterval. A transient one asks for a retry while RetryCount is below the
 // limit; at the reconcile RetryCount first equals it (== rather than >=, so an
 // ongoing failure doesn't re-fire) one Warning Event announces the exhaustion.
+// A fetch answered with Retry-After (429 or 503) is transient, but also sets
+// BackoffUntil, so the feed is left alone for as long as its server asked.
 func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 	o, class := o.resolve(err)
 	if label := o.metricLabel(class); label != "" {
@@ -367,6 +370,13 @@ func (a feedAttempt) failed(phase failurePhase, class failureClass, eventReason 
 		// failure doesn't pull the whole group onto the faster RetryInterval.
 		a.backOff(state, eventReason, err)
 		return attemptVerdict{}
+	}
+
+	// A feed that said when to come back (Retry-After) is not fetched before
+	// then. The failure still counts and is retried like any transient one:
+	// planFeeds skips the feed until the wait is over and wakes the group for it.
+	if statusErr, ok := errors.AsType[*rss.HTTPStatusError](err); ok && statusErr.RetryAfter > 0 {
+		state.deferFor(statusErr.RetryAfter, a.recordedAt().UTC())
 	}
 
 	maxRetries := a.cadence.maxRetries
