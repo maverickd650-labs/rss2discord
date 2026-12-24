@@ -56,8 +56,8 @@ const (
 	outcomeSendError   = "send_error"
 	outcomeRenderError = "render_error"
 	outcomeRateLimited = "rate_limited"
-	// outcomeSkipped is an entry dropped after exhausting retries so it stops
-	// blocking the feed behind it (see attemptEntrySkipped).
+	// outcomeSkipped is an entry given up on (it kept failing to render or Discord
+	// kept rejecting it) so it stops blocking the feed behind it (see attemptEntrySkipped).
 	outcomeSkipped = "skipped"
 )
 
@@ -69,6 +69,15 @@ func fetchErrorOutcome(class failureClass) string {
 
 func sendErrorOutcome(class failureClass) string {
 	return outcomeSendError + "_" + class.metricReason
+}
+
+// probeErrorOutcome is sendErrorOutcome for a failed probe, whose rate limit
+// isn't resolved to an outcome of its own (see attemptProbeFailed).
+func probeErrorOutcome(class failureClass) string {
+	if class == classRateLimited {
+		return outcomeRateLimited
+	}
+	return sendErrorOutcome(class)
 }
 
 // feedOperationsTotal counts feed fetch/send outcomes per FeedGroup, so

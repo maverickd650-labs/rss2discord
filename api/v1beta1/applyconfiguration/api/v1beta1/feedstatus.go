@@ -85,6 +85,9 @@ type FeedStatusApplyConfiguration struct {
 	// again. Set on permanent fetch failures using exponential backoff starting
 	// from Spec.RetryInterval, capped at 6h.
 	BackoffUntil *metav1.Time `json:"backoffUntil,omitempty"`
+	// rejection is the entry Discord is rejecting (HTTP 400) and holding up
+	// this feed with. Cleared with retryCount.
+	Rejection *EntryRejectionApplyConfiguration `json:"rejection,omitempty"`
 }
 
 // FeedStatusApplyConfiguration constructs a declarative configuration of the FeedStatus type for use with
@@ -197,5 +200,13 @@ func (b *FeedStatusApplyConfiguration) WithRetryCount(value int32) *FeedStatusAp
 // If called multiple times, the BackoffUntil field is set to the value of the last call.
 func (b *FeedStatusApplyConfiguration) WithBackoffUntil(value metav1.Time) *FeedStatusApplyConfiguration {
 	b.BackoffUntil = &value
+	return b
+}
+
+// WithRejection sets the Rejection field in the declarative configuration to the given value
+// and returns the receiver, so that objects can be built by chaining "With" function invocations.
+// If called multiple times, the Rejection field is set to the value of the last call.
+func (b *FeedStatusApplyConfiguration) WithRejection(value *EntryRejectionApplyConfiguration) *FeedStatusApplyConfiguration {
+	b.Rejection = value
 	return b
 }

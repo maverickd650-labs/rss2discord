@@ -85,6 +85,18 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: title
       type:
         scalar: string
+- name: com.github.maverickd650-labs.rss2discord.api.v1beta1.EntryRejection
+  map:
+    fields:
+    - name: count
+      type:
+        scalar: numeric
+    - name: entryKeys
+      type:
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
 - name: com.github.maverickd650-labs.rss2discord.api.v1beta1.FeedGroup
   map:
     fields:
@@ -243,6 +255,9 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: name
       type:
         scalar: string
+    - name: rejection
+      type:
+        namedType: com.github.maverickd650-labs.rss2discord.api.v1beta1.EntryRejection
     - name: retryCount
       type:
         scalar: numeric

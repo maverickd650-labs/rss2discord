@@ -37,6 +37,8 @@ func ForKind(kind schema.GroupVersionKind) interface{} {
 		return &apiv1beta1.EmbedFooterApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("EmbedSpec"):
 		return &apiv1beta1.EmbedSpecApplyConfiguration{}
+	case v1beta1.SchemeGroupVersion.WithKind("EntryRejection"):
+		return &apiv1beta1.EntryRejectionApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("FeedGroup"):
 		return &apiv1beta1.FeedGroupApplyConfiguration{}
 	case v1beta1.SchemeGroupVersion.WithKind("FeedGroupSpec"):

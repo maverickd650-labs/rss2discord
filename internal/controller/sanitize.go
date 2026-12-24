@@ -32,17 +32,24 @@ const (
 )
 
 // httpURLOrEmpty returns rawURL unchanged if it parses with an http or https
-// scheme, or "" otherwise. It does not require a host or check reachability.
+// scheme and a host, or "" otherwise. It does not check reachability.
 // Entry links/images come straight from feed XML, which is
 // untrusted external content; Discord embeds (msg.Embed.URL/ThumbnailURL)
 // are happy to carry through a javascript:/data: URI verbatim, so this keeps
-// those out before they ever reach a user's client.
+// those out before they ever reach a user's client. A URL with no host
+// ("http://", "https:///a.png") leads nowhere, and as an embed link or image it
+// can get the whole message rejected.
 func httpURLOrEmpty(rawURL string) string {
 	parsed, err := neturl.Parse(rawURL)
-	if err != nil || !isHTTPScheme(parsed.Scheme) {
+	if err != nil || !isWebURL(parsed) {
 		return ""
 	}
 	return rawURL
+}
+
+// isWebURL reports whether u is an http(s) URL that names a host.
+func isWebURL(u *neturl.URL) bool {
+	return isHTTPScheme(u.Scheme) && u.Hostname() != ""
 }
 
 // isHTTPScheme reports whether scheme is http or https.

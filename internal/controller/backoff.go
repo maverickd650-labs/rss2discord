@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
@@ -33,11 +34,11 @@ import (
 // price for a feed that recovers on its own without a spec edit.
 const maxPermanentBackoff = 6 * time.Hour
 
-// retryState is the phase-independent view of a feed's retry count and
-// permanent backoff. It is the one place that reads, writes or clears
-// FeedStatus.RetryCount and FeedStatus.BackoffUntil and performs the retry-limit
-// and backoff calculations. It is a view over the status, not a copy, so
-// changes land directly on FeedStatus. Its operations never inspect Reachable.
+// retryState is the phase-independent view of a feed's retry count, permanent
+// backoff and rejection count. It is the one place that reads, writes or clears
+// FeedStatus.RetryCount, BackoffUntil and Rejection and performs the retry-limit
+// and backoff calculations. It is a view over the status, not a copy, so changes
+// land directly on FeedStatus. Its operations never inspect Reachable.
 type retryState struct {
 	fs *v1beta1.FeedStatus
 }
@@ -186,13 +187,30 @@ func (r retryState) extend(base time.Duration, now time.Time) (firstCapped bool)
 	return firstCapped
 }
 
-// clear ends the run: it ends the backoff and resets RetryCount with it.
+// rejected counts one rejection by Discord of the entry recorded under keys
+// (deliveryLedger.keys) and returns how many that entry has had. One shared key
+// is enough to be the same entry: which keys an entry has changes as entries
+// with a similar link come and go, and as its own ref rotates. RetryCount can't stand in for it: it
+// counts the feed's failures, whichever entry or cause they had. A rejection of
+// another entry starts the count over.
+func (r retryState) rejected(keys []string) int32 {
+	next := &v1beta1.EntryRejection{EntryKeys: slices.Clone(keys), Count: 1}
+	if prev := r.fs.Rejection; prev != nil && slices.ContainsFunc(keys, func(key string) bool { return slices.Contains(prev.EntryKeys, key) }) {
+		next.Count += prev.Count
+	}
+	r.fs.Rejection = next
+	return next.Count
+}
+
+// clear ends the run: it ends the backoff and resets RetryCount and the
+// rejection count with it.
 // Leaving RetryCount at its old value would make the next extend compute
 // base*2^oldRetryCount, which jumps straight back to maxPermanentBackoff on the
 // first retry. LastError is not touched (see clearFailure).
 func (r retryState) clear() {
 	r.fs.BackoffUntil = nil
 	r.fs.RetryCount = 0
+	r.fs.Rejection = nil
 }
 
 // sendCaused reports whether the backoff represented by this retryRun came

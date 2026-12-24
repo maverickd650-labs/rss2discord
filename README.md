@@ -416,7 +416,7 @@ The controller exports these Prometheus metrics, all labeled by `namespace` and 
 
 - `fetch_error_<reason>` (fetching the feed): `not_found`, `gone`, `rate_limited`, `server_error`, `client_error`, `timeout`, `dns_failure`, `tls_error`, `blocked_address`, `parse_error`, `unrecognized_format`, `response_too_large`, `invalid_url` or `other`.
 - `send_error_<reason>` (sending to Discord): `webhook_invalid` (Discord returned 404: the webhook was deleted), `gone`, `server_error`, `client_error`, `timeout`, `dns_failure`, `tls_error` or `other`. A Discord 429 is counted as `rate_limited`, not as a send error.
-- `skipped` counts an entry given up on after its render retries were exhausted (the `EntrySkipped` Event).
+- `skipped` counts an entry given up on because it kept failing to render or Discord kept rejecting it (the `EntrySkipped` Event).
 
 Series for a FeedGroup are removed from the registry when that FeedGroup is deleted, so a removed group can't leave a stale freshness reading behind.
 
@@ -491,6 +491,7 @@ Common issues:
 - A feed that keeps returning a "permanent" error (e.g. HTTP 404/403) is retried with exponential backoff capped at 6h, so it recovers on its own once the source is back; editing the spec retries it immediately.
 - A deleted or regenerated Discord webhook (HTTP 404 on send) backs the feed off the same way. Putting the new webhook URL in the Secret named by `discordWebhookSecretRef` clears its send backoff: any update to that Secret, including one to its data only, changes its `resourceVersion`, which the operator compares on every reconcile. With `--watch-webhook-secrets` (on for a namespace-scoped install, or with `rbac.clusterWideSecretWatch`) it watches the Secret's metadata (never its data) and retries immediately; otherwise the change is noticed at the next scheduled reconcile.
 - An entry that can't be rendered is skipped (Warning Event `EntrySkipped`, `skipped` metric outcome) once the group's `retries` are exhausted, so it doesn't block newer entries — but only if other entries in the feed do render. If the template fails for every entry, they are held until you fix it.
+- An entry Discord rejects (HTTP 400, e.g. for a malformed image URL) is retried with the same backoff. From its third rejection the operator also tries the entries behind it, and once one of those is delivered the rejected entry is skipped (`EntrySkipped`, as above), along with any entry in between that was also rejected or failed to render, even if that was its first attempt. If the next few are rejected too, the cause is probably the feed's settings (such as `avatarURL` or `forumPost`), and all of them are held until you fix it.
 
 ## References
 

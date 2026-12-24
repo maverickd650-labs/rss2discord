@@ -295,6 +295,11 @@ func (s *feedSync) identity(entry rss.Entry) string {
 	return s.ledger.identity(entry)
 }
 
+// keys identifies entry across fetches; see deliveryLedger.keys.
+func (s *feedSync) keys(entry rss.Entry) []string {
+	return s.ledger.keys(entry)
+}
+
 // markHandled records entry as delivered (or given up on) at the sync's time
 // and moves the watermark to it.
 func (s *feedSync) markHandled(entry rss.Entry) {

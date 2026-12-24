@@ -902,6 +902,34 @@ spec:
                       maxLength: 63
                       minLength: 1
                       type: string
+                    rejection:
+                      description: |-
+                        rejection is the entry Discord is rejecting (HTTP 400) and holding up
+                        this feed with. Cleared with retryCount.
+                      properties:
+                        count:
+                          description: |-
+                            count is how many times Discord has rejected the entry. It starts over
+                            when a different entry is rejected.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        entryKeys:
+                          description: |-
+                            entryKeys are the rejected entry's identity hashes, the keys lastSent
+                            would record it under. An entry sharing any of them is the same entry.
+                          items:
+                            maxLength: 64
+                            minLength: 1
+                            type: string
+                          maxItems: 2
+                          minItems: 1
+                          type: array
+                          x-kubernetes-list-type: atomic
+                      required:
+                      - count
+                      - entryKeys
+                      type: object
                     retryCount:
                       description: |-
                         retryCount is the number of consecutive retries since this feed last

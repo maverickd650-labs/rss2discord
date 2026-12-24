@@ -167,6 +167,7 @@ An author or footer whose template renders blank for an entry is left out of tha
 | `etag`, `lastModified` | `string` | Conditional-GET validators from the last 200 response. |
 | `retryCount` | `int32` | Consecutive failures in the current failure run. |
 | `backoffUntil` | `Time` | Permanent-failure backoff: the feed isn't fetched before this. |
+| `rejection` | `object` | The entry Discord is rejecting (HTTP 400): its identity hashes (`entryKeys`) and how many times it has been rejected (`count`). |
 | `lastError` | `string` | The last failure's message, at most 2048 bytes. |
 
 ### What a URL change keeps

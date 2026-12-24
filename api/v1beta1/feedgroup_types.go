@@ -547,6 +547,30 @@ type FeedStatus struct {
 	// from Spec.RetryInterval, capped at 6h.
 	// +optional
 	BackoffUntil *metav1.Time `json:"backoffUntil,omitempty"`
+
+	// rejection is the entry Discord is rejecting (HTTP 400) and holding up
+	// this feed with. Cleared with retryCount.
+	// +optional
+	Rejection *EntryRejection `json:"rejection,omitempty"`
+}
+
+// EntryRejection counts how often Discord has rejected one entry.
+type EntryRejection struct {
+	// entryKeys are the rejected entry's identity hashes, the keys lastSent
+	// would record it under. An entry sharing any of them is the same entry.
+	// +required
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=64
+	EntryKeys []string `json:"entryKeys"`
+
+	// count is how many times Discord has rejected the entry. It starts over
+	// when a different entry is rejected.
+	// +required
+	// +kubebuilder:validation:Minimum=1
+	Count int32 `json:"count"`
 }
 
 // FeedGroupStatus defines the observed state of a FeedGroup.

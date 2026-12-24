@@ -332,9 +332,18 @@ func successAndSkipCases() []attemptCase {
 			name: "a skipped entry clears the failure and warns", outcome: attemptOutcome{kind: attemptEntrySkipped, entry: "Poison title"}, err: boom,
 			retries: 3, retryCount: 4, failing: true,
 			want: attemptWant{
-				label: "skipped", warnings: []string{reasonEntrySkipped, "Poison title", "exhausting retries"},
+				label: "skipped", warnings: []string{reasonEntrySkipped, "Poison title", "after " + eventReasonRenderFailed},
 				condition: v1beta1.FeedConditionTypeDelivered, status: metav1.ConditionFalse, reason: reasonEntrySkipped,
 				message: `skipped entry "Poison title" after RenderFailed: boom`,
+			},
+		},
+		{
+			name: "a skipped rejected entry names the send failure", outcome: attemptOutcome{kind: attemptEntrySkipped, entry: "Refused title", rejected: true}, err: boom,
+			retries: 3, retryCount: 4, failing: true,
+			want: attemptWant{
+				label: "skipped", warnings: []string{reasonEntrySkipped, "Refused title", eventReasonSendFailed},
+				condition: v1beta1.FeedConditionTypeDelivered, status: metav1.ConditionFalse, reason: reasonEntrySkipped,
+				message: `skipped entry "Refused title" after SendFailed: boom`,
 			},
 		},
 		{

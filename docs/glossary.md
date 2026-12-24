@@ -104,13 +104,14 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   `summarizeGroup` (`group_summary.go`) uses the same helper via `setReadyCondition` to gate
   `InvalidInterval` Warning Events on `Ready`.
 
-**Retry run** (`RetryCount`, `BackoffUntil`)
+**Retry run** (`RetryCount`, `BackoffUntil`, `Rejection`)
 : The consecutive failures of one phase of a feed's sync -- fetch (`Reachable` False) or
   delivery, meaning render and send (`Reachable` True, `Delivered` False). A run belongs to
   its phase: a successful fetch ends a fetch-phase run (`RetryCount` and the backoff reset)
   but not a delivery run, and a fetch failure ends a delivery run before starting its own.
   `retryState` and `retryRun` (both in `backoff.go`) are the only code that touches
-  `RetryCount` and `BackoffUntil`. `retryStateOf(fs)` provides the phase-independent view
+  these fields. The rejection count is per entry (it starts over when Discord rejects a
+  different one) and is cleared with the run. `retryStateOf(fs)` provides the phase-independent view
   for counting, scheduling, backoff and clearing. `runOf(fs)` embeds that state and captures
   the current phase from `Reachable` for phase-sensitive transitions. One `retryPhase` type
   represents fetch, delivery or unknown; an absent `Reachable` condition stays unknown.
@@ -147,7 +148,11 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   retries are exhausted is skipped (marked handled, recorded as skipped) only if another entry
   of the window renders (`entryDelivery.otherEntryRenders`, which owns that scan: the window counts
   entries before the watermark and already sent ones, but not filtered-out ones -- which would
-  never be delivered, so prove nothing -- nor those the catch-up trim left out), otherwise the scan holds. It is the only caller of
+  never be delivered, so prove nothing -- nor those the catch-up trim left out), otherwise the scan holds. It also owns
+  the rejection policy (`sendFailed`): once Discord has rejected an entry (HTTP 400)
+  `maxRejectedAttempts` times, counted per entry by `retryState.rejected`, `sendPast` posts later entries, at most `maxRejectedProbes`, until
+  one is accepted. Only then is the rejected entry skipped, with any passed on the way that
+  failed too; otherwise everything is held. It is the only caller of
   `groupMetrics.overflow`. Its result is an attempt verdict.
 
 **Attempt verdict** (`attemptVerdict`)
