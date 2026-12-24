@@ -133,8 +133,8 @@ func (f *rejectedFeed) assertETag(want string) {
 func (f *rejectedFeed) assertSettled(lastSeen string) {
 	f.t.Helper()
 	fs := f.status()
-	if fs.RejectedEntry != "" || fs.RejectedCount != 0 {
-		f.t.Fatalf("rejection count = %q, %d, want it cleared", fs.RejectedEntry, fs.RejectedCount)
+	if fs.Rejection != nil {
+		f.t.Fatalf("Rejection = %+v, want it cleared", fs.Rejection)
 	}
 	if fs.LastSeenEntry != lastSeen || fs.LastError != "" {
 		f.t.Fatalf("LastSeenEntry = %q, LastError = %q, want %q and no error", fs.LastSeenEntry, fs.LastError, lastSeen)

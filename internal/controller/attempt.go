@@ -90,10 +90,7 @@ func (o attemptOutcome) metricLabel(class failureClass) string {
 	case attemptFetchFailed:
 		return fetchErrorOutcome(class)
 	case attemptProbeFailed:
-		if class == classRateLimited {
-			return outcomeRateLimited
-		}
-		return sendErrorOutcome(class)
+		return probeErrorOutcome(class)
 	case attemptSendFailed:
 		return sendErrorOutcome(class)
 	case attemptRenderFailed:
@@ -164,6 +161,15 @@ func rateLimitVerdict(err error) attemptVerdict {
 		verdict.retryAfter = rateLimitErr.RetryAfter
 	}
 	return verdict
+}
+
+// probeVerdict is the verdict of a probe that failed with err: pending, and
+// rateLimitVerdict's when Discord rate limited it.
+func probeVerdict(err error) attemptVerdict {
+	if _, ok := errors.AsType[*discord.RateLimitError](err); ok {
+		return rateLimitVerdict(err)
+	}
+	return attemptVerdict{pending: true}
 }
 
 // settlement is the syncVerdict for a feedSync whose send loop ended with v.
@@ -287,10 +293,7 @@ func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 		return verdict
 
 	case attemptProbeFailed:
-		if class == classRateLimited {
-			return rateLimitVerdict(err)
-		}
-		return attemptVerdict{pending: true}
+		return probeVerdict(err)
 
 	case attemptRateLimited:
 		a.fs.LastError = errText(err)

@@ -910,19 +910,27 @@ spec:
                       maxLength: 63
                       minLength: 1
                       type: string
-                    rejectedCount:
+                    rejection:
                       description: |-
-                        rejectedCount is how many times Discord has rejected rejectedEntry. It
-                        starts over when a different entry is rejected.
-                      format: int32
-                      type: integer
-                    rejectedEntry:
-                      description: |-
-                        rejectedEntry is the identity hash of the entry Discord last rejected
-                        (HTTP 400) while it held up this feed. Cleared with retryCount.
-                      maxLength: 64
-                      minLength: 1
-                      type: string
+                        rejection is the entry Discord is rejecting (HTTP 400) and holding up
+                        this feed with. Cleared with retryCount.
+                      properties:
+                        count:
+                          description: |-
+                            count is how many times Discord has rejected entry. It starts over when
+                            a different entry is rejected.
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        entry:
+                          description: entry is the rejected entry's identity hash.
+                          maxLength: 64
+                          minLength: 1
+                          type: string
+                      required:
+                      - count
+                      - entry
+                      type: object
                     retryCount:
                       description: |-
                         retryCount is the number of consecutive retries since this feed last

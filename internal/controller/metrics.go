@@ -71,6 +71,15 @@ func sendErrorOutcome(class failureClass) string {
 	return outcomeSendError + "_" + class.metricReason
 }
 
+// probeErrorOutcome is sendErrorOutcome for a failed probe, whose rate limit
+// isn't resolved to an outcome of its own (see attemptProbeFailed).
+func probeErrorOutcome(class failureClass) string {
+	if class == classRateLimited {
+		return outcomeRateLimited
+	}
+	return sendErrorOutcome(class)
+}
+
 // feedOperationsTotal counts feed fetch/send outcomes per FeedGroup, so
 // `kubectl describe feedgroup` paired with this metric (or an alert on
 // fetch_error/send_error rate) replaces having to grep controller logs to

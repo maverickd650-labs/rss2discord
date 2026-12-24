@@ -35,9 +35,9 @@ const maxPermanentBackoff = 6 * time.Hour
 
 // retryState is the phase-independent view of a feed's retry count, permanent
 // backoff and rejection count. It is the one place that reads, writes or clears
-// FeedStatus.RetryCount, BackoffUntil, RejectedEntry and RejectedCount and
-// performs the retry-limit and backoff calculations. It is a view over the status, not a copy, so
-// changes land directly on FeedStatus. Its operations never inspect Reachable.
+// FeedStatus.RetryCount, BackoffUntil and Rejection and performs the retry-limit
+// and backoff calculations. It is a view over the status, not a copy, so changes
+// land directly on FeedStatus. Its operations never inspect Reachable.
 type retryState struct {
 	fs *v1beta1.FeedStatus
 }
@@ -191,12 +191,12 @@ func (r retryState) extend(base time.Duration, now time.Time) (firstCapped bool)
 // counts the feed's failures, whichever entry or cause they had. A rejection of
 // another entry starts the count over.
 func (r retryState) rejected(key string) int32 {
-	if r.fs.RejectedEntry != key {
-		r.fs.RejectedEntry = key
-		r.fs.RejectedCount = 0
+	next := &v1beta1.EntryRejection{Entry: key, Count: 1}
+	if prev := r.fs.Rejection; prev != nil && prev.Entry == key {
+		next.Count += prev.Count
 	}
-	r.fs.RejectedCount++
-	return r.fs.RejectedCount
+	r.fs.Rejection = next
+	return next.Count
 }
 
 // clear ends the run: it ends the backoff and resets RetryCount and the
@@ -207,8 +207,7 @@ func (r retryState) rejected(key string) int32 {
 func (r retryState) clear() {
 	r.fs.BackoffUntil = nil
 	r.fs.RetryCount = 0
-	r.fs.RejectedEntry = ""
-	r.fs.RejectedCount = 0
+	r.fs.Rejection = nil
 }
 
 // sendCaused reports whether the backoff represented by this retryRun came

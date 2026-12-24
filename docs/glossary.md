@@ -104,7 +104,7 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   `summarizeGroup` (`group_summary.go`) uses the same helper via `setReadyCondition` to gate
   `InvalidInterval` Warning Events on `Ready`.
 
-**Retry run** (`RetryCount`, `BackoffUntil`, `RejectedEntry`, `RejectedCount`)
+**Retry run** (`RetryCount`, `BackoffUntil`, `Rejection`)
 : The consecutive failures of one phase of a feed's sync -- fetch (`Reachable` False) or
   delivery, meaning render and send (`Reachable` True, `Delivered` False). A run belongs to
   its phase: a successful fetch ends a fetch-phase run (`RetryCount` and the backoff reset)
