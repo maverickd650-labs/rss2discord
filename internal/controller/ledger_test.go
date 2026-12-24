@@ -57,6 +57,7 @@ func TestDeliveryLedger_Resume(t *testing.T) {
 		{name: "empty watermark", entries: []rss.Entry{a, b}, wantState: watermarkNone, wantIndex: -1},
 		{name: "no entries", watermark: idA, wantState: watermarkLost, wantIndex: -1},
 		{name: "clamped long identity", entries: []rss.Entry{a, {ID: longID}}, watermark: clampWatermark(longID), wantState: watermarkFound, wantIndex: 1},
+		{name: "digested unstorable identity", entries: []rss.Entry{a, {ID: "it\u0092s"}}, watermark: clampWatermark("it\u0092s"), wantState: watermarkFound, wantIndex: 1},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			fs := &v1beta1.FeedStatus{LastSeenEntry: tc.watermark}

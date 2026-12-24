@@ -49,7 +49,9 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   "is this identity unique" rule is decided in `ledger.go`.
 
 **Watermark** (`FeedStatus.LastSeenEntry`)
-: The identity of the last entry handled; a later scan resumes just past it.
+: The identity of the last entry handled; a later scan resumes just past it. An identity the
+  status can't store (too long, or with a control character the API server rejects) is kept as
+  a digest (`clampWatermark`).
 
 **Watermark lookup** (`watermarkLookup`, `deliveryLedger.resume`, `ledger.go`)
 : Where a feed's watermark stands against the ledger's fetch, as one value: `watermarkNone` (no

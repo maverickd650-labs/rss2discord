@@ -389,13 +389,15 @@ func (s *feedSync) close(verdict syncVerdict) {
 	}
 }
 
-// persistValidators stores the response's cache validators.
+// persistValidators stores the response's cache validators. A header the
+// response lacks leaves the stored value alone; one that can't be stored
+// (storableValidator) clears it, since the old value is out of date.
 func (s *feedSync) persistValidators() {
 	if s.fetch.ETag != "" {
-		s.fs.ETag = s.fetch.ETag
+		s.fs.ETag = storableValidator(s.fetch.ETag, maxETagChars)
 	}
 	if s.fetch.LastModified != "" {
-		s.fs.LastModified = s.fetch.LastModified
+		s.fs.LastModified = storableValidator(s.fetch.LastModified, maxLastModifiedChars)
 	}
 }
 

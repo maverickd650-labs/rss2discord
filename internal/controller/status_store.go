@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -44,10 +45,60 @@ const maxStatusTextBytes = 2048
 // messages, which duplicate LastError and are stored twice per feed.
 const maxConditionMessageBytes = 1024
 
-// clampText truncates s to at most max bytes without splitting a UTF-8
+// maxETagChars and maxLastModifiedChars are the CRD's MaxLength for
+// FeedStatus.ETag and FeedStatus.LastModified, which count characters, not
+// bytes. See storableValidator.
+const (
+	maxETagChars         = 256
+	maxLastModifiedChars = 64
+)
+
+// The API server rejects a status write as a whole if any one string in it is
+// unacceptable, and a rejected write loses the record of every entry the pass
+// posted, for all of the group's feeds, so they are posted again on each retry.
+// Every string a feed or its server controls must therefore be made storable
+// before it reaches FeedGroup.Status: text by clampText, an entry's identity by
+// clampWatermark, a cache validator by storableValidator.
+
+// unstorableRune reports whether a server-side apply can't store r as it is.
+// The API server decodes the patch as YAML, which rejects control characters
+// and the noncharacters U+FFFE and U+FFFF, failing the whole write, and folds
+// the C1 control U+0085 (a line break) into a space, so an identity would no
+// longer match itself. encoding/json escapes the control characters below
+// U+0020, but sends DEL, the C1 controls and the noncharacters as they are.
+func unstorableRune(r rune) bool {
+	return r >= 0x7F && r <= 0x9F || r == 0xFFFE || r == 0xFFFF
+}
+
+// hasUnstorableRune reports whether s contains an unstorableRune.
+func hasUnstorableRune(s string) bool {
+	return strings.ContainsFunc(s, unstorableRune)
+}
+
+// storableValidator returns the cache validator v, or "" when it is longer than
+// maxChars characters or has an unstorableRune. A validator is only useful
+// verbatim, so one that can't be stored is dropped rather than shortened. A
+// feed left with neither validator is downloaded in full on each check.
+func storableValidator(v string, maxChars int) string {
+	if utf8.RuneCountInString(v) > maxChars || hasUnstorableRune(v) {
+		return ""
+	}
+	return v
+}
+
+// clampText makes s storable as free text: it replaces each unstorableRune with
+// U+FFFD, then truncates s to at most max bytes without splitting a UTF-8
 // sequence, marking the cut with an ellipsis.
 // max must be at least the ellipsis's three-byte UTF-8 length.
 func clampText(s string, max int) string {
+	if hasUnstorableRune(s) {
+		s = strings.Map(func(r rune) rune {
+			if unstorableRune(r) {
+				return utf8.RuneError
+			}
+			return r
+		}, s)
+	}
 	if len(s) <= max {
 		return s
 	}
