@@ -1412,6 +1412,8 @@ var _ = Describe("FeedGroup Controller", func() {
 
 			By("Configuring Discord server to rate-limit feed A delivery")
 			discordServer.FailNextRequestsRateLimited(1, "7")
+			// Feeds are handled as their fetches finish; feed A's comes first.
+			reconciler.RSSClient = delayedFetcher{reconciler.RSSClient, map[string]time.Duration{rssServerB.URL(): 2 * time.Second}}
 
 			By("Running reconciliation, where feed A hits rate limiting")
 			result, err := reconcileFeedGroup(ctx, reconciler, feedGroupName)
@@ -1546,7 +1548,7 @@ var _ = Describe("FeedGroup Controller", func() {
 	Describe("Concurrent feed fetching", func() {
 		It("should fetch and send for every feed when the FeedGroup exceeds the concurrent-fetch limit", func() {
 			const feedGroupName = "test-feedgroup-concurrent"
-			const numFeeds = 15 // exceeds maxConcurrentFetches (10), to exercise the semaphore-bounded fan-out under -race.
+			const numFeeds = 15 // exceeds maxConcurrentFetches (10), to exercise the bounded fan-out under -race.
 
 			By("Creating one mock RSS server per feed, each with a single unique entry")
 			rssServers := make([]*MockRSSServer, numFeeds)

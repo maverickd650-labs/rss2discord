@@ -19,6 +19,7 @@ package rss
 import (
 	"cmp"
 	"encoding/xml"
+	"io"
 	"strings"
 )
 
@@ -249,9 +250,9 @@ func entryImage(enclosure *rssEnclosure, thumbnail *rssMediaURL, content []rssMe
 	return mediaImage(thumbnail, content, group)
 }
 
-func parseRSS(data []byte) ([]Entry, string, error) {
+func parseRSS(r io.Reader) ([]Entry, string, error) {
 	var envelope rssEnvelope
-	if err := unmarshalXML(data, &envelope); err != nil {
+	if err := unmarshalXML(r, &envelope); err != nil {
 		return nil, "", err
 	}
 
@@ -262,9 +263,9 @@ func parseRSS(data []byte) ([]Entry, string, error) {
 // elements are top-level siblings of <channel> rather than nested inside it,
 // so it needs its own envelope, but shares rssItem's field mapping and
 // rssItemsToEntries' entry construction.
-func parseRDF(data []byte) ([]Entry, string, error) {
+func parseRDF(r io.Reader) ([]Entry, string, error) {
 	var envelope rdfEnvelope
-	if err := unmarshalXML(data, &envelope); err != nil {
+	if err := unmarshalXML(r, &envelope); err != nil {
 		return nil, "", err
 	}
 

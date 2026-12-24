@@ -3,6 +3,7 @@ package rss
 import (
 	"encoding/xml"
 	"errors"
+	"strings"
 	"testing"
 )
 
@@ -30,7 +31,7 @@ func TestBoundedUnmarshalers_ReturnDecodeErrors(t *testing.T) {
 	})
 
 	t.Run("atomLinks through parseAtom", func(t *testing.T) {
-		entries, title, err := parseAtom([]byte(atomOpen+`<link href="https://example.com/a"></bad>`+atomClose), atomNamespace)
+		entries, title, err := parseAtom(strings.NewReader(atomOpen+`<link href="https://example.com/a"></bad>`+atomClose), atomNamespace)
 		if _, ok := errors.AsType[*xml.SyntaxError](err); !ok {
 			t.Fatalf(msgWantSyntaxError, err, err)
 		}
@@ -94,7 +95,7 @@ func TestBoundedUnmarshalers_ReturnDecodeErrors(t *testing.T) {
 		} {
 			doc := `<feed xmlns="http://www.w3.org/2005/Atom" xmlns:media="http://search.yahoo.com/mrss/"><entry><media:group>` +
 				child + `</media:group></entry></feed>`
-			if _, _, err := parseAtom([]byte(doc), atomNamespace); err == nil {
+			if _, _, err := parseAtom(strings.NewReader(doc), atomNamespace); err == nil {
 				t.Fatalf("expected an error for %s", child)
 			} else if _, ok := errors.AsType[*xml.SyntaxError](err); !ok {
 				t.Fatalf(msgWantSyntaxError, err, err)

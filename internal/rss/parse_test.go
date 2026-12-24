@@ -285,7 +285,7 @@ func TestNSTextsBoundsRetainedCandidates(t *testing.T) {
 	b.WriteString(`</item></channel></rss>`)
 
 	var env rssEnvelope
-	if err := unmarshalXML([]byte(b.String()), &env); err != nil {
+	if err := unmarshalXML(strings.NewReader(b.String()), &env); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	cands := env.Channel.Items[0].Title

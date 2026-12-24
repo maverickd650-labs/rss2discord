@@ -26,7 +26,7 @@ package controller
 const (
 	reasonWebhookUnresolved = "WebhookUnresolved"
 	// reasonReconcilePanicked is the Ready reason for a reconcile a feed
-	// panicked in (see processFeed): the feeds after it were not processed.
+	// panicked in (see processFeed): the feeds not yet handled then were not processed.
 	reasonReconcilePanicked = "ReconcilePanicked"
 	reasonReconciled        = "Reconciled"
 	reasonFeedErrors        = "FeedErrors"

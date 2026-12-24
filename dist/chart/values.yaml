@@ -75,9 +75,9 @@ manager:
 
   ## Resource limits and requests
   ##
-  ## Memory sizing: one reconcile fetches up to 10 feeds at once, each response
-  ## buffered up to 10MB, plus XML decode overhead, so a reconcile of large
-  ## feeds can briefly hold on the order of 100-200MB; every additional
+  ## Memory sizing: one reconcile holds at most 10 feeds in memory at once,
+  ## each parsed from a response of up to 10MB, so a reconcile of very large
+  ## feeds can briefly hold on the order of 200MB; every additional
   ## concurrent reconcile (maxConcurrentReconciles) can add as much again.
   ## GOMEMLIMIT tracks limits.memory so the GC works to stay under it. Typical
   ## feeds are far smaller, so 256Mi covers a single reconcile; scale the limit

@@ -19,6 +19,7 @@ package rss
 import (
 	"cmp"
 	"encoding/xml"
+	"io"
 	"net/url"
 	"slices"
 	"strings"
@@ -268,19 +269,19 @@ func atomItemsOf[E interface{ item() atomItem }](entries []E) []atomItem {
 	return items
 }
 
-// decodeAtomItems decodes data into its atomItems, feed title, and feedBase
+// decodeAtomItems decodes the document read from r into its atomItems, feed title, and feedBase
 // attribute, selecting strict Atom 1.0 or loose Atom based on whether rootSpace
 // matches atomNamespace.
-func decodeAtomItems(data []byte, rootSpace string) ([]atomItem, nsTexts, string, error) {
+func decodeAtomItems(r io.Reader, rootSpace string) ([]atomItem, nsTexts, string, error) {
 	if rootSpace == atomNamespace {
 		var feed atomFeed
-		if err := unmarshalXML(data, &feed); err != nil {
+		if err := unmarshalXML(r, &feed); err != nil {
 			return nil, nil, "", err
 		}
 		return atomItemsOf(feed.Entries), feed.Title, strings.TrimSpace(feed.Base), nil
 	}
 	var feed looseAtomFeed
-	if err := unmarshalXML(data, &feed); err != nil {
+	if err := unmarshalXML(r, &feed); err != nil {
 		return nil, nil, "", err
 	}
 	return atomItemsOf(feed.Entries), feed.Title, strings.TrimSpace(feed.Base), nil
@@ -336,8 +337,8 @@ func atomItemsToEntries(items []atomItem, feedBase string) []Entry {
 // text constructs retain their inner markup. Description falls back from summary
 // to content to the Media RSS group description. Invalid or missing dates become
 // zero times after trying published and then updated.
-func parseAtom(data []byte, rootSpace string) ([]Entry, string, error) {
-	items, title, feedBase, err := decodeAtomItems(data, rootSpace)
+func parseAtom(r io.Reader, rootSpace string) ([]Entry, string, error) {
+	items, title, feedBase, err := decodeAtomItems(r, rootSpace)
 	if err != nil {
 		return nil, "", err
 	}
