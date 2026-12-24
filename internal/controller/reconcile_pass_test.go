@@ -177,6 +177,30 @@ func TestReconcilePass_CheckpointsAfterFeedsThatPosted(t *testing.T) {
 	}
 }
 
+// A feed that posted before it was rate limited is checkpointed too: the
+// fetches left running are waited for before the caller can settle.
+func TestReconcilePass_CheckpointsAFeedRateLimitedPartWay(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fg := passGroup(t, "fg-checkpoint-ratelimit")
+		sender := &fakeSender{results: []error{nil, &discord.RateLimitError{RetryAfter: time.Second}}}
+		fetch := rss.FetchResult{Entries: []rss.Entry{guidEntry("first", 0), guidEntry("second", 1)}}
+		pass := testPass(fg, feedAFirst(fetch), sender)
+		saved := 0
+		pass.checkpoint = func(context.Context) {
+			saved = len(feedStatusFor(fg, testFeedName(passFeedA)).LastSent)
+		}
+
+		verdict, _ := reconcilePass(t.Context(), pass)
+
+		if verdict.retryAfter == 0 || len(sender.sent) != 2 {
+			t.Fatalf("verdict = %+v after %d sends, want a rate limit on the second", verdict, len(sender.sent))
+		}
+		if saved != 1 {
+			t.Fatalf("checkpoint recorded %d posts, want 1", saved)
+		}
+	})
+}
+
 // A checkpoint that fails is not the last word: the record it was to save is
 // still written, and any failure reported, when the pass is settled.
 func TestCheckpoint_FailedWriteIsRetriedBySettlement(t *testing.T) {

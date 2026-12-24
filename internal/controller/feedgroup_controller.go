@@ -174,7 +174,7 @@ type groupPass struct {
 // verdict is the fold of the feeds' verdicts.
 //
 // After each feed that posted to Discord, the pass is checkpointed before the
-// next feed is waited for. The other fetches can take a while and can exhaust the
+// next feed is waited for, or the fetches left running are after a rate limit. The other fetches can take a while and can exhaust the
 // pod's memory; without the checkpoint, a pod killed during one would forget
 // what it had posted and post it again after restarting. The last feed handled
 // needs none, since the caller settles the group straight after.
@@ -192,15 +192,15 @@ func reconcilePass(ctx context.Context, p groupPass) (attemptVerdict, feedPlan) 
 			sender: sender, cadence: p.cadence, recorder: p.recorder, now: p.now,
 		}))
 		remaining--
+		if sender.posted && remaining > 0 {
+			p.saveProgress(ctx)
+		}
 		// All feeds in a group share one webhook, so once any feed hits
 		// Discord's per-webhook rate limit, processing the rest would only
 		// fire more sends that 429 too. Stop here and let the requeue (which
 		// backs off for verdict.retryAfter) retry the remaining feeds.
 		if verdict.retryAfter > 0 {
 			break
-		}
-		if sender.posted && remaining > 0 {
-			p.saveProgress(ctx)
 		}
 	}
 	return verdict, plan

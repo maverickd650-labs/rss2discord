@@ -17,15 +17,19 @@ limitations under the License.
 package controller
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"net/http"
-	"runtime"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	rss2discordv1beta1 "github.com/maverickd650-labs/rss2discord/api/v1beta1"
 	"github.com/maverickd650-labs/rss2discord/internal/rss"
@@ -95,6 +99,28 @@ var _ = Describe("Status writes with values the API server would reject", func()
 	)
 })
 
+// killableClient is the client of a pod that dies when dead is set: none of its
+// status writes reach the API server from then on.
+type killableClient struct {
+	client.Client
+	dead *atomic.Bool
+}
+
+var errPodKilled = errors.New("pod killed")
+
+func (c killableClient) Status() client.SubResourceWriter {
+	if c.dead.Load() {
+		return deadWriter{}
+	}
+	return c.Client.Status()
+}
+
+type deadWriter struct{ client.SubResourceWriter }
+
+func (deadWriter) Apply(context.Context, runtime.ApplyConfiguration, ...client.SubResourceApplyOption) error {
+	return errPodKilled
+}
+
 // A pod killed part-way through a pass never settles it. What it had posted must
 // already be on the API server, or the next pod posts it again.
 var _ = Describe("A pod killed while later feeds are still being fetched", func() {
@@ -122,27 +148,26 @@ var _ = Describe("A pod killed while later feeds are still being fetched", func(
 		}
 
 		By("killing the first pod once the first feed's post is saved")
-		saved := make(chan rss2discordv1beta1.FeedGroup, 1)
+		var fg rss2discordv1beta1.FeedGroup
+		var dead atomic.Bool
 		killed := newPod(killedFetcher{cannedFetcher: feeds, killAt: slowURL, onKill: func() {
 			defer GinkgoRecover()
-			var fg rss2discordv1beta1.FeedGroup
+			defer dead.Store(true)
 			Eventually(func(g Gomega) {
 				g.Expect(k8sClient.Get(ctx, key, &fg)).To(Succeed())
 				g.Expect(fg.Status.Feeds).To(HaveLen(2))
 				g.Expect(fg.Status.Feeds[0].LastSent).NotTo(BeEmpty())
 			}).Should(Succeed())
-			saved <- fg
-			runtime.Goexit()
 		}}, &fakeSender{})
-		go func() { _, _ = reconcileFeedGroup(ctx, killed, name) }()
-		var fg rss2discordv1beta1.FeedGroup
-		Eventually(saved).Should(Receive(&fg))
+		killed.Client = killableClient{Client: k8sClient, dead: &dead}
+		_, err := reconcileFeedGroup(ctx, killed, name)
+		Expect(err).To(MatchError(errPodKilled), "the pass must not have been settled")
 		Expect(fg.Status.ObservedGeneration).To(BeZero(), "the pass was not settled, so the spec change must stay pending")
 		Expect(fg.Status.Feeds[1].LastChecked).To(BeNil())
 
 		By("reconciling with the next pod")
 		next := &fakeSender{}
-		_, err := reconcileFeedGroup(ctx, newPod(feeds, next), name)
+		_, err = reconcileFeedGroup(ctx, newPod(feeds, next), name)
 		Expect(err).NotTo(HaveOccurred())
 		Expect(next.sent).To(HaveLen(1), "only the slow feed's entry is still to be posted")
 	})
