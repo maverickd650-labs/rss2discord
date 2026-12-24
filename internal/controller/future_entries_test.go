@@ -17,6 +17,7 @@ limitations under the License.
 package controller
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"testing"
@@ -187,4 +188,50 @@ func TestFutureEntry_OrdinaryFeedsAreUnchanged(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A feed that dates every entry a little over a day ahead never delivers an
+// ordinary one, so the watermark has to follow the set-aside entries before
+// LastSent is too small to remember them all.
+func TestFutureEntry_EveryNewEntryDatedAhead(t *testing.T) {
+	for name, step := range map[string]time.Duration{
+		"daily":       testDay,
+		"half-hourly": 30 * time.Minute,
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newFutureFeed(t, "ahead-"+name, 5)
+			f.publish(futureFirst, 0)
+			f.fetch(step)
+			want := make([]string, 0, 1+3*maxLastSentPerFeed)
+			want = append(want, futureFirst)
+			for i := range 3 * maxLastSentPerFeed {
+				title := fmt.Sprintf("ahead%d", i)
+				// Identified by a link with a fragment, which takes two LastSent keys.
+				f.entries = append(f.entries, rss.Entry{
+					ID: "https://example.com/" + title + "#top", IDSource: rss.IDFromLink,
+					Title: title, Published: f.now.Add(25 * time.Hour),
+				})
+				f.fetch(step)
+				want = append(want, title)
+			}
+			f.assertDelivered(want...)
+		})
+	}
+}
+
+// An ordinary entry that shares its ID with a future-dated one is still handled
+// at its own place: the entry behind it, whose send fails, is retried.
+func TestFutureEntry_SharingAnIDKeepsTheNextEntry(t *testing.T) {
+	f := newFutureFeed(t, "shared", 5)
+	f.publish(futureFirst, -3)
+	f.fetch(testDay)
+	f.publish(futureTypo, -2)
+	f.publish(futureTypo, 365)
+	f.publish(futureSecond, -1)
+	f.sender.errs = map[string]error{futureSecond: errors.New("connection reset")}
+	f.fetch(testDay)
+	f.assertDelivered(futureFirst, futureTypo)
+	f.sender.errs = nil
+	f.fetch(testDay)
+	f.assertDelivered(futureFirst, futureTypo, futureSecond)
 }

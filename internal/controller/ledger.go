@@ -330,7 +330,7 @@ func (l *deliveryLedger) sent(entry rss.Entry) bool {
 func (l *deliveryLedger) markHandled(entry rss.Entry, now metav1.Time) {
 	rec := l.recordOf(entry)
 	l.recordKeys(rec, now)
-	if i, ok := l.byRef[refOf(entry)]; ok && i >= l.futureFrom {
+	if l.isAside(entry) {
 		l.markNewest()
 		return
 	}

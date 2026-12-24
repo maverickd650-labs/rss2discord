@@ -44,7 +44,8 @@ const maxFutureDated = 10
 // setFutureAside sets aside the entries dated more than futureDatedAfter past
 // now, which are the last ones of the sorted fetch (see firstFuture), and with
 // them the entries set aside earlier whose date has drawn near or passed: they
-// stay aside until an entry dated after them is delivered.
+// stay aside until an entry dated after them is delivered, or until there are
+// too many to remember (see keepSentAside).
 //
 // A watermark already on such an entry moves back to the newest entry that
 // isn't. The entries up to it are recorded as sent, so none of them is
@@ -79,11 +80,30 @@ func (l *deliveryLedger) firstFuture(cutoff time.Time) (first int, ok bool) {
 }
 
 // keepSentAside extends the entries set aside back over the already sent ones
-// directly before them, no further than the watermark's entry.
+// directly before them, no further than the watermark's entry, nor than LastSent
+// has room for: a feed that dates every entry ahead would otherwise set aside
+// more than LastSent can hold, and those it lost would be delivered again. The
+// next delivery moves the watermark up to the entries left out.
 func (l *deliveryLedger) keepSentAside(watermark int) {
-	for l.futureFrom-1 > watermark && l.sent(l.entries[l.futureFrom-1]) {
-		l.futureFrom--
+	keys := 0
+	for _, rec := range l.ids[l.futureFrom:] {
+		keys += len(rec.keys)
 	}
+	for i := l.futureFrom - 1; i > watermark && l.sent(l.entries[i]); i-- {
+		keys += len(l.ids[i].keys)
+		if keys > maxLastSentPerFeed {
+			return
+		}
+		l.futureFrom = i
+	}
+}
+
+// isAside reports whether entry is one of those set aside. It compares the
+// place in the fetch, not just the ID, which an ordinary entry may share.
+func (l *deliveryLedger) isAside(entry rss.Entry) bool {
+	return slices.ContainsFunc(l.entries[l.futureFrom:], func(e rss.Entry) bool {
+		return e.Seq == entry.Seq && e.Published.Equal(entry.Published) && refOf(e) == refOf(entry)
+	})
 }
 
 // undelivered is the fetch without the entries set aside that were already
