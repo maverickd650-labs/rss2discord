@@ -33,43 +33,46 @@ import (
 // promptly afterwards rather than at the group's next poll.
 func TestReconcilePass_FeedRetryAfterIsHonoured(t *testing.T) {
 	for _, status := range []int{http.StatusTooManyRequests, http.StatusServiceUnavailable} {
-		t.Run(http.StatusText(status), func(t *testing.T) {
-			fg := passGroup(t, "fg-retry-after")
-			fg.Spec.Interval, fg.Spec.RetryInterval = "1h", "5m"
-			fg.Spec.Feeds = fg.Spec.Feeds[:1]
-			fg.Status.Feeds = fg.Status.Feeds[:1]
-			cad := cadenceOf(&fg.Spec)
-			fetcher := &fakeFetcher{err: &rss.HTTPStatusError{StatusCode: status, RetryAfter: 20 * time.Minute}}
-			pass := func(now time.Time) requeueDecision {
-				verdict, plan := reconcilePass(context.Background(), fg, fetcher, &fakeSender{}, nil, cad, now, false)
-				return plan.requeue(cad, verdict.retry, verdict.retryAfter)
-			}
-
-			// The deadline is read from the wall clock, so the passes are too.
-			start := time.Now()
-			pass(start)
-			fs := &fg.Status.Feeds[0]
-			if fs.BackoffUntil == nil || fs.BackoffUntil.Time.Before(start.Add(20*time.Minute)) {
-				t.Fatalf("BackoffUntil = %v, want at least 20m after %v", fs.BackoffUntil, start)
-			}
-			if fs.RetryCount != 1 {
-				t.Fatalf("RetryCount = %d, want 1: the failure still counts", fs.RetryCount)
-			}
-
-			next := pass(start.Add(5 * time.Minute))
-			if fetcher.fetchCalls != 1 {
-				t.Fatalf("fetched %d times, want 1: the wait is not over", fetcher.fetchCalls)
-			}
-			if wait := next.wait(); wait < 15*time.Minute || wait > 16*time.Minute {
-				t.Fatalf("next reconcile in %v, want when the wait ends (about 15m), not the 1h poll", wait)
-			}
-
-			pass(start.Add(5*time.Minute + next.wait()))
-			if fetcher.fetchCalls != 2 {
-				t.Fatalf("fetched %d times, want 2 once the wait is over", fetcher.fetchCalls)
-			}
-		})
+		t.Run(http.StatusText(status), func(t *testing.T) { checkRetryAfterHonoured(t, status) })
 	}
+}
+
+func checkRetryAfterHonoured(t *testing.T, status int) {
+	t.Helper()
+	fg := passGroup(t, "fg-retry-after")
+	fg.Spec.Interval, fg.Spec.RetryInterval = "1h", "5m"
+	fg.Spec.Feeds = fg.Spec.Feeds[:1]
+	fg.Status.Feeds = fg.Status.Feeds[:1]
+	cad := cadenceOf(&fg.Spec)
+	fetcher := &fakeFetcher{err: &rss.HTTPStatusError{StatusCode: status, RetryAfter: 20 * time.Minute}}
+	// pass runs one reconcile pass at now, checks how many fetches there have
+	// been in all, and returns the wait before the next pass.
+	pass := func(now time.Time, wantFetches int) time.Duration {
+		t.Helper()
+		verdict, plan := reconcilePass(context.Background(), fg, fetcher, &fakeSender{}, nil, cad, now, false)
+		if fetcher.fetchCalls != wantFetches {
+			t.Fatalf("fetched %d times, want %d", fetcher.fetchCalls, wantFetches)
+		}
+		return plan.requeue(cad, verdict.retry, verdict.retryAfter).wait()
+	}
+
+	// The deadline is read from the wall clock, so the passes are too.
+	start := time.Now()
+	pass(start, 1)
+	fs := &fg.Status.Feeds[0]
+	if !retryStateOf(fs).active(start.Add(20*time.Minute - time.Second)) {
+		t.Fatalf("BackoffUntil = %v, want 20m after %v", fs.BackoffUntil, start)
+	}
+	if fs.RetryCount != 1 {
+		t.Fatalf("RetryCount = %d, want 1: the failure still counts", fs.RetryCount)
+	}
+
+	mid := start.Add(5 * time.Minute)
+	wait := pass(mid, 1) // the wait is not over
+	if off := wait - 15*time.Minute; off.Abs() > time.Minute {
+		t.Fatalf("next reconcile in %v, want when the wait ends (about 15m), not the 1h poll", wait)
+	}
+	pass(mid.Add(wait), 2)
 }
 
 // Without the header a transient failure keeps its usual schedule.
