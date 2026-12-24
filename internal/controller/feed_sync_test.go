@@ -482,7 +482,7 @@ func TestContainedPass_OnlyRecoversFeedPanics(t *testing.T) {
 	func() {
 		defer func() { got = recover() }()
 		// A nil group panics in planFeeds, outside any feed's sync.
-		_, _, _ = containedPass(t.Context(), nil, &fakeFetcher{}, &fakeSender{}, nil, cadence{}, testReconcileInstant, false)
+		_, _, _ = containedPass(t.Context(), groupPass{fetcher: &fakeFetcher{}, sender: &fakeSender{}, now: testReconcileInstant})
 	}()
 	if got == nil {
 		t.Fatal("a panic outside processFeed was swallowed")

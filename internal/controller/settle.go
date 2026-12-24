@@ -24,6 +24,7 @@ import (
 	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	logf "sigs.k8s.io/controller-runtime/pkg/log"
 )
 
 // groupSync owns a FeedGroup's status lifecycle across one Reconcile:
@@ -32,8 +33,10 @@ import (
 // status to skip no-op API writes, summarizing Ready/FeedReachable conditions,
 // advancing ObservedGeneration when appropriate, and writing via SSA.
 type groupSync struct {
-	reconciler  *FeedGroupReconciler
-	group       *v1beta1.FeedGroup
+	reconciler *FeedGroupReconciler
+	group      *v1beta1.FeedGroup
+	// original is the status as last persisted, or as read when the reconcile
+	// began; settle skips a write that would not change it.
 	original    *v1beta1.FeedGroupStatus
 	cadence     cadence
 	specChanged bool
@@ -62,6 +65,23 @@ func (r *FeedGroupReconciler) openGroupSync(feedGroup *v1beta1.FeedGroup) *group
 	}
 }
 
+// checkpoint writes the status as it stands part-way through a pass, so that a
+// pod killed later in the pass doesn't forget what it already posted (see
+// reconcilePass). It records progress only: the group's conditions and
+// ObservedGeneration are left for settlement, so a reconcile after such a kill
+// still sees a changed spec and forces the unhandled feeds due.
+//
+// A failed write is logged, not returned. The posts are already made, and the
+// next checkpoint or settlement writes the same record again; settlement is
+// what reports a write that keeps failing.
+func (g *groupSync) checkpoint(ctx context.Context) {
+	if err := g.reconciler.applyStatus(ctx, g.group); err != nil {
+		logf.FromContext(ctx).Error(err, "failed to save progress part-way through a reconcile")
+		return
+	}
+	g.original = g.group.Status.DeepCopy()
+}
+
 // settlePass settles a completed pass across the group: it calculates the
 // requeue delay from the plan and verdict, advances ObservedGeneration,
 // summarizes the Ready and FeedReachable conditions, syncs gauges, and writes
@@ -82,8 +102,8 @@ func (g *groupSync) settleWebhookError(ctx context.Context, err error) (ctrl.Res
 
 // settlePanic settles a reconcile interrupted by a feed panic. It requeues
 // using the retry cadence and surfaces the panic on the Ready condition without
-// advancing ObservedGeneration, so feeds after the panicking one remain due on
-// the retry. It returns only an error so Reconcile can return
+// advancing ObservedGeneration, so the feeds the pass had not got to remain
+// due on the retry. It returns only an error so Reconcile can return
 // errors.Join(panicked, g.settlePanic(ctx, panicked)).
 func (g *groupSync) settlePanic(ctx context.Context, panicked *feedPanic) error {
 	_, err := g.settle(ctx, retryRequeue(g.cadence), panicked, false)

@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"iter"
 	goruntime "runtime"
 	"runtime/debug"
 	"sync"
@@ -38,13 +39,15 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/predicate"
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
+	"github.com/maverickd650-labs/rss2discord/internal/discord"
 	"github.com/maverickd650-labs/rss2discord/internal/rss"
 )
 
-// maxConcurrentFetches bounds how many feed fetches a single reconcile runs
-// in parallel. Feeds.MaxItems caps the list at 50 (see FeedGroupSpec), but
-// without this a FeedGroup at that cap would still open 50 simultaneous
-// outbound connections every reconcile.
+// maxConcurrentFetches bounds how many feeds a single reconcile fetches, or
+// holds fetched and not yet handled, at once (see fetchAsCompleted). Feeds.MaxItems
+// caps the list at 50 (see FeedGroupSpec), but without this a FeedGroup at that
+// cap would open 50 simultaneous outbound connections every reconcile and keep
+// 50 feeds' entries in memory.
 const maxConcurrentFetches = 10
 
 // FeedGroupReconciler reconciles a FeedGroup object
@@ -85,7 +88,7 @@ type FeedGroupReconciler struct {
 // move the current state of the cluster closer to the desired state. For one
 // FeedGroup it opens the status lifecycle (openGroupSync), resolves the
 // webhook (webhook), builds the timed clients (clientsFor), runs the pure middle
-// (reconcilePass: planFeeds, fetchAll, the processFeed fold), and settles
+// (reconcilePass: planFeeds, fetchAsCompleted, the processFeed fold), and settles
 // status and the next requeue (settlePass/settleWebhookError/settlePanic). The
 // Kubernetes I/O stays here.
 func (r *FeedGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Result, error) {
@@ -129,46 +132,69 @@ func (r *FeedGroupReconciler) Reconcile(ctx context.Context, req ctrl.Request) (
 
 	// An unparsable Interval is reported by groupSync settlement below; the
 	// pass only uses the cadence's default for the due check.
-	verdict, plan, panicked := containedPass(ctx, &feedGroup, rssClient, discordClient, r.Recorder, gs.cadence, time.Now().UTC(), gs.specChanged)
+	verdict, plan, panicked := containedPass(ctx, groupPass{
+		group: &feedGroup, fetcher: rssClient, sender: discordClient, recorder: r.Recorder,
+		cadence: gs.cadence, now: time.Now().UTC(), force: gs.specChanged, checkpoint: gs.checkpoint,
+	})
 	if panicked != nil {
 		// Write what the pass got done, then fail the reconcile as the panic
 		// would have: controller-runtime logs it and requeues with backoff.
-		// The pass stopped at the panicking feed, so the feeds after it are
-		// not observed at this generation: ObservedGeneration stays put, and
-		// a spec change still forces them due on the retry.
+		// The pass stopped at the panicking feed, so the feeds it had not
+		// got to are not observed at this generation: ObservedGeneration
+		// stays put, and a spec change still forces them due on the retry.
 		return ctrl.Result{}, errors.Join(panicked, gs.settlePanic(ctx, panicked))
 	}
 
 	return gs.settlePass(ctx, plan, verdict)
 }
 
+// groupPass is everything reconcilePass needs to run one reconcile's pass over
+// a FeedGroup.
+type groupPass struct {
+	group   *v1beta1.FeedGroup
+	fetcher FeedFetcher
+	// sender delivers messages to the group's webhook.
+	sender MessageSender
+	// recorder receives the Warning Events; nil drops them.
+	recorder events.EventRecorder
+	cadence  cadence
+	now      time.Time
+	// force (a spec change) makes every non-backed-off feed due.
+	force bool
+	// checkpoint saves the group's status part-way through the pass; nil saves
+	// nothing until the pass is settled. See reconcilePass.
+	checkpoint func(context.Context)
+}
+
 // reconcilePass is the pure middle of a reconcile, once the webhook is
 // resolved: plan which feeds are due (planFeeds), fetch them concurrently
-// (fetchAll), and fold each through processFeed. It does no Kubernetes I/O, so
-// tests drive it with fakes of the ports. force (a spec change) makes every
-// non-backed-off feed due. The returned plan carries the wake time of feeds
-// skipped as not yet due, and the verdict is the fold of the feeds' verdicts.
-func reconcilePass(
-	ctx context.Context,
-	feedGroup *v1beta1.FeedGroup,
-	fetcher FeedFetcher,
-	sender MessageSender,
-	recorder events.EventRecorder,
-	cad cadence,
-	now time.Time,
-	force bool,
-) (attemptVerdict, feedPlan) {
-	plan := planFeeds(feedGroup, cad, now, force)
-	activeFeeds := plan.active
+// (fetchAsCompleted), and fold each through processFeed as its fetch finishes,
+// whatever its place in the spec. It does no Kubernetes I/O itself, so tests
+// drive it with fakes of the ports. The returned plan carries the wake time of feeds skipped as not yet due, and the
+// verdict is the fold of the feeds' verdicts.
+//
+// After each feed that posted to Discord, the pass is checkpointed before the
+// next feed is waited for, or the fetches left running are after a rate limit. The other fetches can take a while and can exhaust the
+// pod's memory; without the checkpoint, a pod killed during one would forget
+// what it had posted and post it again after restarting. The last feed handled
+// needs none, since the caller settles the group straight after.
+func reconcilePass(ctx context.Context, p groupPass) (attemptVerdict, feedPlan) {
+	plan := planFeeds(p.group, p.cadence, p.now, p.force)
+	remaining := len(plan.active)
 
-	fetched := fetchAll(ctx, fetcher, feedGroup, activeFeeds)
-
-	run := feedRun{
-		group: feedGroup, sender: sender, cadence: cad, recorder: recorder,
-		now: now,
-	}
 	var verdict attemptVerdict
-	for i, feed := range activeFeeds {
+	for feed, fetched := range fetchAsCompleted(ctx, p.fetcher, p.group, plan.active) {
+		// The run is built per feed so that nothing keeps a handled feed's
+		// entries alive while the next one is waited for.
+		sender := &postRecorder{MessageSender: p.sender}
+		verdict = verdict.fold(processFeed(ctx, feedRun{
+			group: p.group, feed: feed, fetched: fetched,
+			sender: sender, cadence: p.cadence, recorder: p.recorder, now: p.now,
+		}))
+		remaining--
+		if sender.posted && remaining > 0 {
+			p.saveProgress(ctx)
+		}
 		// All feeds in a group share one webhook, so once any feed hits
 		// Discord's per-webhook rate limit, processing the rest would only
 		// fire more sends that 429 too. Stop here and let the requeue (which
@@ -176,10 +202,30 @@ func reconcilePass(
 		if verdict.retryAfter > 0 {
 			break
 		}
-		run.feed, run.fetched = feed, fetched[i]
-		verdict = verdict.fold(processFeed(ctx, run))
 	}
 	return verdict, plan
+}
+
+// saveProgress runs the pass's checkpoint, if it has one.
+func (p groupPass) saveProgress(ctx context.Context) {
+	if p.checkpoint != nil {
+		p.checkpoint(ctx)
+	}
+}
+
+// postRecorder is a MessageSender that notes whether Discord accepted any
+// message sent through it.
+type postRecorder struct {
+	MessageSender
+	posted bool
+}
+
+func (s *postRecorder) SendMessage(ctx context.Context, msg discord.Message) error {
+	err := s.MessageSender.SendMessage(ctx, msg)
+	if err == nil {
+		s.posted = true
+	}
+	return err
 }
 
 // feedRun is everything processFeed needs to handle one feed's completed fetch
@@ -296,19 +342,17 @@ func (p *feedPanic) summary() string {
 // containedPass is reconcilePass with a *feedPanic recovered and returned
 // rather than propagated, so Reconcile can still write the group's status
 // (the feeds processed before it, and the panicking feed as secured).
-func containedPass(ctx context.Context, feedGroup *v1beta1.FeedGroup, fetcher FeedFetcher, sender MessageSender,
-	recorder events.EventRecorder, cad cadence, now time.Time, force bool,
-) (verdict attemptVerdict, plan feedPlan, panicked *feedPanic) {
+func containedPass(ctx context.Context, p groupPass) (verdict attemptVerdict, plan feedPlan, panicked *feedPanic) {
 	defer func() {
-		if p := recover(); p != nil {
-			fp, ok := p.(*feedPanic)
+		if v := recover(); v != nil {
+			fp, ok := v.(*feedPanic)
 			if !ok {
-				panic(p)
+				panic(v)
 			}
 			panicked = fp
 		}
 	}()
-	verdict, plan = reconcilePass(ctx, feedGroup, fetcher, sender, recorder, cad, now, force)
+	verdict, plan = reconcilePass(ctx, p)
 	return verdict, plan, nil
 }
 
@@ -344,35 +388,61 @@ type fetchOutcome struct {
 	err    error
 }
 
-// fetchAll fetches every feed concurrently and returns the outcomes in the
-// same order as feeds. Feeds are independent network fetches, so this avoids
-// paying each fetch timeout sequentially; a semaphore caps how many run at
-// once (maxConcurrentFetches), since a FeedGroup at the Feeds.MaxItems limit
-// would otherwise open that many simultaneous outbound connections.
+// fetchAsCompleted fetches feeds concurrently and yields each one with its
+// outcome, in the order the fetches finish. The caller handles a feed before
+// asking for the next, and at most maxConcurrentFetches feeds are being fetched,
+// waiting to be yielded or being handled at any time: handling a feed is what
+// makes room to start another. That bounds both the outbound connections and the
+// memory a group takes -- a feed's entries can run to several MB, and holding
+// all 50 feeds' at once would exceed the default memory limit.
 //
-// Invariant: feedGroup.Status is only read here (to look up each feed's cache
-// validators), concurrently with itself, and is never written until fetchAll
-// returns -- wg.Wait() is the barrier. Everything after it (sending, status
-// updates) is single-threaded, so no locking is needed. Do not mutate the
-// FeedGroup from the fetch goroutines.
-func fetchAll(ctx context.Context, f FeedFetcher, feedGroup *v1beta1.FeedGroup, feeds []v1beta1.FeedSpec) []fetchOutcome {
-	outcomes := make([]fetchOutcome, len(feeds))
-	sem := make(chan struct{}, maxConcurrentFetches)
-	var wg sync.WaitGroup
-	for i, feed := range feeds {
-		wg.Go(func() {
-			sem <- struct{}{}
-			defer func() { <-sem }()
+// Yielding in the order of feeds instead would let one slow feed hold up every
+// feed behind it, so a few unresponsive servers would each cost the pass a full
+// fetch timeout, one after the other.
+//
+// If the caller stops early or panics, the fetches still running are cancelled,
+// and waited for, before fetchAsCompleted returns.
+//
+// The FeedGroup's status is only read here (each feed's cache validators), and
+// only on the caller's goroutine, never from the fetches. The caller may
+// therefore write it while handling a feed.
+func fetchAsCompleted(ctx context.Context, f FeedFetcher, feedGroup *v1beta1.FeedGroup, feeds []v1beta1.FeedSpec) iter.Seq2[v1beta1.FeedSpec, fetchOutcome] {
+	return func(yield func(v1beta1.FeedSpec, fetchOutcome) bool) {
+		ctx, cancel := context.WithCancel(ctx)
+		var wg sync.WaitGroup
+		defer wg.Wait()
+		defer cancel()
+
+		type completed struct {
+			feed    v1beta1.FeedSpec
+			outcome fetchOutcome
+		}
+		// Room for every fetch that can be outstanding, so one nobody waits for
+		// any more can still finish.
+		done := make(chan completed, maxConcurrentFetches)
+		start := func(feed v1beta1.FeedSpec) {
 			fs := feedStatusFor(feedGroup, feed.Name)
 			validators := rss.CacheValidators{
 				ETag:         fs.ETag,
 				LastModified: fs.LastModified,
 			}
-			outcomes[i].result, outcomes[i].err = f.FetchEntries(ctx, feed.URL, validators)
-		})
+			wg.Go(func() {
+				result, err := f.FetchEntries(ctx, feed.URL, validators)
+				done <- completed{feed: feed, outcome: fetchOutcome{result: result, err: err}}
+			})
+		}
+
+		started := 0
+		for handled := range feeds {
+			for ; started < min(handled+maxConcurrentFetches, len(feeds)); started++ {
+				start(feeds[started])
+			}
+			next := <-done
+			if !yield(next.feed, next.outcome) {
+				return
+			}
+		}
 	}
-	wg.Wait()
-	return outcomes
 }
 
 // SetupWithManager sets up the controller with the Manager.
