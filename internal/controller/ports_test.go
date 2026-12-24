@@ -463,3 +463,28 @@ func TestFetchInOrder_NoFeeds(t *testing.T) {
 		t.Fatalf("yielded %q, want nothing", feed.URL)
 	}
 }
+
+// cannedFetcher answers every fetch of a URL with the same outcome, whatever
+// validators it is sent.
+type cannedFetcher map[string]fetchOutcome
+
+func (f cannedFetcher) FetchEntries(_ context.Context, url string, _ rss.CacheValidators) (rss.FetchResult, error) {
+	out := f[url]
+	out.result.Entries = append([]rss.Entry(nil), out.result.Entries...)
+	return out.result, out.err
+}
+
+// killedFetcher is a cannedFetcher whose fetch of killAt stands for the pod being
+// killed: it calls onKill once the feeds ahead of it have been handled.
+type killedFetcher struct {
+	cannedFetcher
+	killAt string
+	onKill func()
+}
+
+func (f killedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	if url == f.killAt {
+		f.onKill()
+	}
+	return f.cannedFetcher.FetchEntries(ctx, url, v)
+}
