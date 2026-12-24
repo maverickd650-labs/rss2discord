@@ -42,19 +42,16 @@ const futureDatedAfter = 24 * time.Hour
 const maxFutureDated = 10
 
 // setFutureAside sets aside the entries dated more than futureDatedAfter past
-// now, which are the last ones of the sorted fetch. It sets none aside when
-// there are more than maxFutureDated or nothing else could be the watermark.
+// now, which are the last ones of the sorted fetch (see firstFuture), and with
+// them the entries set aside earlier whose date has drawn near or passed: they
+// stay aside until an entry dated after them is delivered.
 //
 // A watermark already on such an entry moves back to the newest entry that
 // isn't. The entries up to it are recorded as sent, so none of them is
 // delivered again.
 func (l *deliveryLedger) setFutureAside(now metav1.Time) {
-	cutoff := now.Add(futureDatedAfter)
-	first := slices.IndexFunc(l.entries, func(e rss.Entry) bool { return e.Published.After(cutoff) })
-	if first < 0 {
-		first = len(l.entries)
-	}
-	if first == 0 || len(l.entries)-first > maxFutureDated {
+	first, ok := l.firstFuture(now.Add(futureDatedAfter))
+	if !ok {
 		return
 	}
 	l.futureFrom = first
@@ -65,12 +62,26 @@ func (l *deliveryLedger) setFutureAside(now metav1.Time) {
 		}
 		l.markNewest()
 	}
-	if at.state != watermarkFound {
-		return
+	if at.state == watermarkFound {
+		l.keepSentAside(at.index)
 	}
-	// One set aside earlier stays so as its date draws near and passes, until
-	// an entry dated after it is delivered.
-	for l.futureFrom-1 > at.index && l.sent(l.entries[l.futureFrom-1]) {
+}
+
+// firstFuture is the index of the first entry dated after cutoff, or
+// len(entries) when there is none. ok is false when none may be set aside:
+// there are more than maxFutureDated, or nothing else could be the watermark.
+func (l *deliveryLedger) firstFuture(cutoff time.Time) (first int, ok bool) {
+	first = slices.IndexFunc(l.entries, func(e rss.Entry) bool { return e.Published.After(cutoff) })
+	if first < 0 {
+		first = len(l.entries)
+	}
+	return first, first > 0 && len(l.entries)-first <= maxFutureDated
+}
+
+// keepSentAside extends the entries set aside back over the already sent ones
+// directly before them, no further than the watermark's entry.
+func (l *deliveryLedger) keepSentAside(watermark int) {
+	for l.futureFrom-1 > watermark && l.sent(l.entries[l.futureFrom-1]) {
 		l.futureFrom--
 	}
 }
