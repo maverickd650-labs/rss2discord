@@ -41,10 +41,15 @@ const (
 // can get the whole message rejected.
 func httpURLOrEmpty(rawURL string) string {
 	parsed, err := neturl.Parse(rawURL)
-	if err != nil || !isHTTPScheme(parsed.Scheme) || parsed.Hostname() == "" {
+	if err != nil || !isWebURL(parsed) {
 		return ""
 	}
 	return rawURL
+}
+
+// isWebURL reports whether u is an http(s) URL that names a host.
+func isWebURL(u *neturl.URL) bool {
+	return isHTTPScheme(u.Scheme) && u.Hostname() != ""
 }
 
 // isHTTPScheme reports whether scheme is http or https.

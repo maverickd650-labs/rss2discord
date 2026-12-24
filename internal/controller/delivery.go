@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"slices"
 
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 
@@ -44,8 +45,8 @@ const maxRejectedProbes = 5
 // that passes the filter and recording every outcome with attempt. It owns the
 // policy that ends or continues the scan -- stop on the first failure, skip an
 // entry that keeps failing to render or that Discord keeps rejecting -- so that
-// policy is written once, here,
-// rather than split across the renderer, the sync and the attempt.
+// policy is written once, here, rather than split across the renderer, the sync
+// and the attempt.
 type entryDelivery struct {
 	renderer *feedRenderer
 	syncer   *feedSync
@@ -59,60 +60,49 @@ type entryDelivery struct {
 // renderFailed) or a rejection a later entry got past (see sendFailed), and its
 // verdict is the result; a scan that gets through every entry has the zero
 // verdict.
+//
+// A failure stops the feed's remaining entries for this reconcile rather than
+// letting the scan carry on: entries are sent oldest-to-newest, and a later
+// entry's success advances LastSeenEntry past everything up to it. If the scan
+// kept going past a failed entry, a subsequent success would push the watermark
+// past it too, and the next reconcile's forward-scan would then treat it as
+// "already handled" and never attempt it again -- silently dropping it for
+// good. Stopping keeps the watermark from ever skipping an unresolved entry; it
+// just means later entries in the same feed wait behind this one instead of
+// jumping ahead.
 func (d entryDelivery) run(ctx context.Context) attemptVerdict {
-	log := logf.FromContext(ctx)
-	feed := d.renderer.feed
-
 	entries := d.syncer.entries()
 	for i, entry := range entries {
-		if d.syncer.sent(entry) {
+		if !d.wanted(entry) {
 			continue
 		}
-
-		if !d.renderer.matches(entry) {
-			continue
-		}
-
-		discordMessage, overflow, err := d.renderer.build(entry)
-		if err != nil {
-			verdict, skipped := d.renderFailed(ctx, entry, err)
-			if skipped {
-				continue
-			}
-
-			// Stop processing this feed's remaining entries for this
-			// reconcile rather than continuing to the next one: entries are
-			// sent oldest-to-newest, and a later entry's success advances
-			// LastSeenEntry past everything up to it. If we kept going past
-			// this failed entry, a subsequent success would push the watermark
-			// past it too, and the next reconcile's forward-scan would then
-			// treat it as "already handled" and never attempt it again --
-			// silently dropping it for good. Stopping here keeps the watermark
-			// from ever skipping an unresolved entry; it just means later
-			// entries in the same feed wait behind this one instead of jumping
-			// ahead. The same goes for a failed send below, and a rate limit.
+		if verdict, resolved := d.deliver(ctx, entry, entries[i+1:]); !resolved {
 			return verdict
 		}
-
-		if err = d.send(ctx, discordMessage, overflow); err != nil {
-			log.Error(err, "failed to send Discord message", "url", feed.URL)
-			// Discord rate limits are per-webhook, so once one entry is
-			// limited every further POST this reconcile would 429 too: the
-			// scan stops, the unsent entries stay pending (validators aren't
-			// persisted) and are retried after the requeue backs off for the
-			// verdict's retryAfter.
-			verdict, skipped := d.sendFailed(ctx, entry, err, entries[i+1:])
-			if skipped {
-				continue
-			}
-			return verdict
-		}
-
-		d.syncer.markHandled(entry)
-		d.attempt.record(attemptOutcome{kind: attemptSent}, nil)
 	}
-
 	return attemptVerdict{}
+}
+
+// wanted reports whether entry is still to be delivered: not sent yet, and let
+// through by the feed's filter.
+func (d entryDelivery) wanted(entry rss.Entry) bool {
+	return !d.syncer.sent(entry) && d.renderer.matches(entry)
+}
+
+// deliver renders and sends entry; later is the rest of the scan. resolved says
+// the entry was sent or skipped, so the scan carries on; otherwise it must stop
+// with the returned verdict.
+func (d entryDelivery) deliver(ctx context.Context, entry rss.Entry, later []rss.Entry) (verdict attemptVerdict, resolved bool) {
+	msg, overflow, err := d.renderer.build(entry)
+	if err != nil {
+		return d.renderFailed(ctx, entry, err)
+	}
+	if err := d.send(ctx, msg, overflow); err != nil {
+		return d.sendFailed(ctx, entry, err, later)
+	}
+	d.syncer.markHandled(entry)
+	d.attempt.record(attemptOutcome{kind: attemptSent}, nil)
+	return attemptVerdict{}, true
 }
 
 // send makes one send attempt. The overflow is recorded per attempt, before the
@@ -137,7 +127,13 @@ func isRejected(err error) bool {
 // err; later is the rest of the scan. It records the failure, and the scan must
 // stop with the returned verdict unless skipped is true: Discord has rejected
 // the entry maxRejectedAttempts times and sendPast got a later one delivered.
+//
+// Discord rate limits are per-webhook, so once one entry is limited every
+// further POST this reconcile would 429 too: the scan stops, the unsent entries
+// stay pending (validators aren't persisted) and are retried after the requeue
+// backs off for the verdict's retryAfter.
 func (d entryDelivery) sendFailed(ctx context.Context, entry rss.Entry, err error, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
+	logf.FromContext(ctx).Error(err, "failed to send Discord message", "url", d.renderer.feed.URL)
 	verdict = d.attempt.record(attemptOutcome{kind: attemptSendFailed}, err)
 	if !isRejected(err) || !d.attempt.reached(maxRejectedAttempts) {
 		return verdict, false
@@ -149,64 +145,104 @@ func (d entryDelivery) sendFailed(ctx context.Context, entry rss.Entry, err erro
 	return verdict.fold(probe), false
 }
 
-// undeliverable is an entry delivery could not get through, and why.
+// undeliverable is an entry delivery could not get through, and why: a rejected
+// send, or a *renderError.
 type undeliverable struct {
 	entry rss.Entry
 	err   error
-	// render says err is a render failure rather than a rejected send.
-	render bool
+}
+
+// renderError marks a probe's failure to render, as opposed to its send.
+type renderError struct{ err error }
+
+func (e *renderError) Error() string { return e.err.Error() }
+
+func (e *renderError) Unwrap() error { return e.err }
+
+func isRenderError(err error) bool {
+	_, ok := errors.AsType[*renderError](err)
+	return ok
 }
 
 // sendPast posts the entries behind first, which Discord keeps rejecting, until
 // one is accepted. That delivery is what proves the problem is first's content
 // and not the feed's configuration (a bad avatarURL gets every message
 // rejected), so only then is first given up on, together with any entry passed
-// on the way that failed to render or was rejected too: they are marked handled
-// before the delivered entry, which leaves the watermark on it.
+// on the way that failed to render or was rejected too (see giveUp).
 //
 // If none is accepted nothing is marked and every entry is held: when no later
 // entry is left, maxRejectedProbes sends were rejected, or a send failed for
 // any other reason, which says nothing about first. The verdict then carries a
 // rate limit the probe ran into.
 func (d entryDelivery) sendPast(ctx context.Context, first undeliverable, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
-	log := logf.FromContext(ctx)
-	givenUp := []undeliverable{first}
-	probes := 0
-	for _, entry := range later {
-		if d.syncer.sent(entry) || !d.renderer.matches(entry) {
-			continue
+	passed := []undeliverable{first}
+	for _, entry := range slices.DeleteFunc(slices.Clone(later), func(e rss.Entry) bool { return !d.wanted(e) }) {
+		err := d.probe(ctx, entry)
+		if err == nil {
+			d.giveUp(ctx, passed, entry)
+			return attemptVerdict{}, true
 		}
-		msg, overflow, err := d.renderer.build(entry)
-		if err != nil {
-			givenUp = append(givenUp, undeliverable{entry: entry, err: err, render: true})
-			continue
-		}
-		if probes == maxRejectedProbes {
+		verdict = verdict.fold(d.probeFailed(err))
+		passed = append(passed, undeliverable{entry: entry, err: err})
+		if !keepProbing(passed) {
 			break
 		}
-		probes++
-		if err := d.send(ctx, msg, overflow); err != nil {
-			verdict = verdict.fold(d.attempt.record(attemptOutcome{kind: attemptProbeFailed}, err))
-			if !isRejected(err) {
-				break
-			}
-			givenUp = append(givenUp, undeliverable{entry: entry, err: err})
-			continue
-		}
-
-		for _, u := range givenUp {
-			d.syncer.markHandled(u.entry)
-		}
-		d.syncer.markHandled(entry)
-		for _, u := range givenUp {
-			log.Error(u.err, "skipping undeliverable entry: a later one was delivered",
-				"url", d.renderer.feed.URL, "entry", d.syncer.identity(u.entry))
-			d.attempt.record(attemptOutcome{kind: attemptEntrySkipped, entry: u.entry.Title, rejected: !u.render}, u.err)
-		}
-		d.attempt.record(attemptOutcome{kind: attemptSent}, nil)
-		return attemptVerdict{}, true
 	}
 	return verdict, false
+}
+
+// probeFailed records a failed probe send; a probe that failed to render sent
+// nothing, so there is nothing to count.
+func (d entryDelivery) probeFailed(err error) attemptVerdict {
+	if isRenderError(err) {
+		return attemptVerdict{}
+	}
+	return d.attempt.record(attemptOutcome{kind: attemptProbeFailed}, err)
+}
+
+// keepProbing reports whether sendPast should try another entry after passed,
+// the entry it started from and the failed probes: the last failure must be the
+// entry's own, and probes left.
+func keepProbing(passed []undeliverable) bool {
+	last := passed[len(passed)-1].err
+	if isRenderError(last) {
+		return true
+	}
+	rejections := 0
+	for _, u := range passed[1:] {
+		if isRejected(u.err) {
+			rejections++
+		}
+	}
+	return isRejected(last) && rejections < maxRejectedProbes
+}
+
+// probe renders and sends entry without recording anything; a failure to render
+// is a *renderError.
+func (d entryDelivery) probe(ctx context.Context, entry rss.Entry) error {
+	msg, overflow, err := d.renderer.build(entry)
+	if err != nil {
+		return &renderError{err}
+	}
+	return d.send(ctx, msg, overflow)
+}
+
+// giveUp skips the entries passed, now that delivered, which is behind them, was
+// accepted. All are marked handled before anything is recorded, delivered last,
+// which leaves the watermark on it.
+func (d entryDelivery) giveUp(ctx context.Context, passed []undeliverable, delivered rss.Entry) {
+	for _, u := range passed {
+		d.syncer.markHandled(u.entry)
+	}
+	d.syncer.markHandled(delivered)
+
+	log := logf.FromContext(ctx)
+	for _, u := range passed {
+		log.Error(u.err, "skipping undeliverable entry: a later one was delivered",
+			"url", d.renderer.feed.URL, "entry", d.syncer.identity(u.entry))
+		d.attempt.record(attemptOutcome{kind: attemptEntrySkipped, entry: u.entry.Title, rejected: !isRenderError(u.err)}, u.err)
+	}
+	d.attempt.record(attemptOutcome{kind: attemptSent}, nil)
 }
 
 // renderFailed applies the render-failure policy to entry, which failed to

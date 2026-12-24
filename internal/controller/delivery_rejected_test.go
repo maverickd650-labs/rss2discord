@@ -109,12 +109,37 @@ func (f *rejectedFeed) assertHeld() {
 	f.t.Helper()
 	assertNoSkipEvent(f.t, f.recorder)
 	fs := f.status()
-	if fs.LastSeenEntry != "" || len(fs.LastSent) != 0 || fs.ETag != "" {
+	if fs.LastSeenEntry != "" || len(fs.LastSent) != 0 {
 		f.t.Fatalf("status = %+v, want every entry held", fs)
 	}
+	f.assertETag("")
 	if fs.LastError == "" || fs.BackoffUntil == nil {
 		f.t.Fatalf("LastError = %q, BackoffUntil = %v, want the feed failing and backed off", fs.LastError, fs.BackoffUntil)
 	}
+}
+
+// assertETag fails unless the stored validator is want: "" while an entry of
+// the fetch is still held.
+func (f *rejectedFeed) assertETag(want string) {
+	f.t.Helper()
+	if got := f.status().ETag; got != want {
+		f.t.Fatalf("ETag = %q, want %q", got, want)
+	}
+}
+
+// assertSettled fails unless the watermark is at lastSeen, the fetch is
+// accounted for and no failure is left.
+func (f *rejectedFeed) assertSettled(lastSeen string) {
+	f.t.Helper()
+	fs := f.status()
+	if fs.LastSeenEntry != lastSeen || fs.LastError != "" {
+		f.t.Fatalf("LastSeenEntry = %q, LastError = %q, want %q and no error", fs.LastSeenEntry, fs.LastError, lastSeen)
+	}
+	if fs.BackoffUntil != nil {
+		f.t.Fatalf("BackoffUntil = %v, want none", fs.BackoffUntil)
+	}
+	assertRetryCount(f.t, fs, 0)
+	f.assertETag("v1")
 }
 
 func (f *rejectedFeed) outcomes(label string) float64 {
@@ -133,13 +158,7 @@ func TestRejectedEntry_SkippedOnceALaterOneIsDelivered(t *testing.T) {
 	assertQuiet(t, f.reconcile(titleBad, titleGood, titleNewer))
 	f.assertDelivered(titleGood, titleNewer)
 	assertEventReason(t, f.recorder, reasonEntrySkipped)
-	fs := f.status()
-	if fs.LastSeenEntry != titleNewer || fs.ETag != "v1" {
-		t.Fatalf("LastSeenEntry = %q, ETag = %q, want the fetch accounted for", fs.LastSeenEntry, fs.ETag)
-	}
-	if fs.LastError != "" || fs.RetryCount != 0 || fs.BackoffUntil != nil {
-		t.Fatalf("status = %+v, want the failure cleared", fs)
-	}
+	f.assertSettled(titleNewer)
 	if got := f.outcomes(outcomeSkipped); got != 1 {
 		t.Fatalf("skipped outcomes = %v, want 1", got)
 	}
