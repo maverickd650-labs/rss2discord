@@ -50,8 +50,15 @@ const (
 	attemptRateLimited
 	// attemptSent: an entry was delivered.
 	attemptSent
-	// attemptEntrySkipped: an entry whose render retries are exhausted was
-	// given up on so the feed behind it can proceed.
+	// attemptProbeFailed: a send made only to find out whether a later entry
+	// gets past one Discord keeps rejecting (entryDelivery.sendPast) failed.
+	// It is counted like any failed send but leaves the feed's status, which
+	// describes the rejected entry, alone. A *discord.RateLimitError is
+	// recorded as attemptRateLimited instead.
+	attemptProbeFailed
+	// attemptEntrySkipped: an entry that keeps failing to render or that
+	// Discord keeps rejecting was given up on so the feed behind it can
+	// proceed.
 	attemptEntrySkipped
 	// attemptBacklogSkipped: a first sync with catchUpLimit 0 skipped the
 	// feed's existing entries.
@@ -68,6 +75,9 @@ type attemptOutcome struct {
 	kind attemptKind
 	// entry is the title of the entry given up on (attemptEntrySkipped).
 	entry string
+	// rejected says that entry was given up on because Discord rejected it,
+	// not because it failed to render (attemptEntrySkipped).
+	rejected bool
 	// count is how many existing entries were skipped (attemptBacklogSkipped).
 	count int
 }
@@ -80,7 +90,7 @@ func (o attemptOutcome) metricLabel(class failureClass) string {
 	switch o.kind {
 	case attemptFetchFailed:
 		return fetchErrorOutcome(class)
-	case attemptSendFailed:
+	case attemptSendFailed, attemptProbeFailed:
 		return sendErrorOutcome(class)
 	case attemptRenderFailed:
 		return outcomeRenderError
@@ -105,7 +115,7 @@ func (o attemptOutcome) resolve(err error) (attemptOutcome, failureClass) {
 	switch o.kind {
 	case attemptFetchFailed:
 		return o, classifyFetchError(err)
-	case attemptSendFailed:
+	case attemptSendFailed, attemptProbeFailed:
 		if _, ok := errors.AsType[*discord.RateLimitError](err); ok {
 			return attemptOutcome{kind: attemptRateLimited}, classRateLimited
 		}
@@ -205,6 +215,7 @@ func (run feedRun) newAttempt(fs *v1beta1.FeedStatus) feedAttempt {
 //   - attemptRateLimited: LastError, outcome rate_limited, Delivered False
 //     RateLimited; retry, with the wait Discord asked for; pending. No retry is
 //     spent.
+//   - attemptProbeFailed: the send_error outcome metric only; pending.
 //   - attemptSent: failure cleared, outcome sent, Delivered True.
 //   - attemptEntrySkipped: failure cleared, outcome skipped, Delivered False
 //     EntrySkipped and a Warning Event.
@@ -258,6 +269,9 @@ func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 		verdict.pending = true
 		return verdict
 
+	case attemptProbeFailed:
+		return attemptVerdict{pending: true}
+
 	case attemptRateLimited:
 		a.fs.LastError = errText(err)
 		a.setCondition(v1beta1.FeedConditionTypeDelivered, metav1.ConditionFalse, reasonRateLimited, err.Error())
@@ -277,7 +291,10 @@ func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 		// Surfaced via a Warning Event, a metric outcome and the Delivered
 		// condition rather than LastError, which would otherwise mark the feed
 		// failing forever.
-		const reason = eventReasonRenderFailed
+		reason := eventReasonRenderFailed
+		if o.rejected {
+			reason = eventReasonSendFailed
+		}
 		clearFailure(a.fs)
 		a.setCondition(v1beta1.FeedConditionTypeDelivered, metav1.ConditionFalse, reasonEntrySkipped,
 			fmt.Sprintf("skipped entry %q after %s: %v", clampText(o.entry, 100), reason, err))
@@ -355,6 +372,12 @@ func (a feedAttempt) failed(phase failurePhase, class failureClass, eventReason 
 // retryRun), so fetch failures never count against an entry's retries.
 func (a feedAttempt) pastRetryLimit() bool {
 	return retryStateOf(a.fs).pastLimit(a.cadence.maxRetries)
+}
+
+// reached reports whether the current run of failures counts at least n, the
+// one just recorded included.
+func (a feedAttempt) reached(n int32) bool {
+	return !retryStateOf(a.fs).belowLimit(n)
 }
 
 // backOff extends fs's permanent backoff (retryState.extend, based on

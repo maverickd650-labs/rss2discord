@@ -333,6 +333,10 @@ func TestHTTPURLOrEmpty(t *testing.T) {
 		{name: "javascript dropped", input: jsAlertURL, want: ""},
 		{name: "data dropped", input: "data:text/html,<script>", want: ""},
 		{name: "empty dropped", input: "", want: ""},
+		{name: "scheme only dropped", input: "http://", want: ""},
+		{name: "empty host dropped", input: "https:///a.png", want: ""},
+		{name: "port without host dropped", input: "http://:8080/a", want: ""},
+		{name: "opaque dropped", input: "http:foo", want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

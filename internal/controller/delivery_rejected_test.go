@@ -1,0 +1,269 @@
+/*
+Copyright 2026.
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+*/
+
+package controller
+
+import (
+	"context"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/prometheus/client_golang/prometheus/testutil"
+	"k8s.io/client-go/tools/events"
+
+	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
+	"github.com/maverickd650-labs/rss2discord/internal/discord"
+	"github.com/maverickd650-labs/rss2discord/internal/rss"
+)
+
+// Titles of the entries the tests below feed, by what becomes of them.
+const (
+	titleBad   = "rejected entry"
+	titleGood  = "accepted entry"
+	titleNewer = "newest entry"
+	titleNext  = "second entry"
+)
+
+var (
+	errRejected    = &discord.HTTPStatusError{StatusCode: 400, Status: "400 rejected"}
+	errUnavailable = &discord.HTTPStatusError{StatusCode: 503, Status: "503 down"}
+)
+
+// titleSender is a MessageSender that fails the messages whose content is a key
+// of errs, and records the content of every attempt and every delivery.
+type titleSender struct {
+	errs                 map[string]error
+	attempted, delivered []string
+}
+
+func (s *titleSender) SendMessage(_ context.Context, msg discord.Message) error {
+	s.attempted = append(s.attempted, msg.Content)
+	if err := s.errs[msg.Content]; err != nil {
+		return err
+	}
+	s.delivered = append(s.delivered, msg.Content)
+	return nil
+}
+
+// rejectedFeed drives one feed whose sender rejects some of its entries, one
+// reconcile per backoff.
+type rejectedFeed struct {
+	t        *testing.T
+	fg       *v1beta1.FeedGroup
+	feed     v1beta1.FeedSpec
+	sender   *titleSender
+	recorder *events.FakeRecorder
+	now      time.Time
+}
+
+func newRejectedFeed(t *testing.T, name, template string, errs map[string]error) *rejectedFeed {
+	t.Helper()
+	fg, feed := newMetricsFeedGroup("delivery-rejected", name, template)
+	return &rejectedFeed{
+		t: t, fg: fg, feed: feed, sender: &titleSender{errs: errs},
+		recorder: events.NewFakeRecorder(20), now: testReconcileInstant,
+	}
+}
+
+// reconcile processes one fetch of entries titled titles, oldest first, after
+// any backoff has passed.
+func (f *rejectedFeed) reconcile(titles ...string) attemptVerdict {
+	f.t.Helper()
+	entries := make([]rss.Entry, len(titles))
+	for i, title := range titles {
+		entries[i] = rss.Entry{ID: title, Title: title, Seq: len(titles) - i}
+	}
+	f.now = f.now.Add(maxPermanentBackoff)
+	run := testRun(f.t, f.fg, f.feed, rss.FetchResult{Entries: entries, ETag: "v1"}, nil, f.sender)
+	return processFeed(f.t.Context(), run.withRecorder(f.recorder).withNow(f.now))
+}
+
+func (f *rejectedFeed) status() *v1beta1.FeedStatus { return feedStatusFor(f.fg, f.feed.Name) }
+
+func (f *rejectedFeed) assertDelivered(want ...string) {
+	f.t.Helper()
+	if !slices.Equal(f.sender.delivered, want) {
+		f.t.Fatalf("delivered = %v, want %v", f.sender.delivered, want)
+	}
+}
+
+// assertHeld fails unless nothing was skipped: the feed still reports the
+// rejection, has no watermark and stored no validators.
+func (f *rejectedFeed) assertHeld() {
+	f.t.Helper()
+	assertNoSkipEvent(f.t, f.recorder)
+	fs := f.status()
+	if fs.LastSeenEntry != "" || len(fs.LastSent) != 0 || fs.ETag != "" {
+		f.t.Fatalf("status = %+v, want every entry held", fs)
+	}
+	if fs.LastError == "" || fs.BackoffUntil == nil {
+		f.t.Fatalf("LastError = %q, BackoffUntil = %v, want the feed failing and backed off", fs.LastError, fs.BackoffUntil)
+	}
+}
+
+func (f *rejectedFeed) outcomes(label string) float64 {
+	return testutil.ToFloat64(feedOperationsTotal.WithLabelValues(f.fg.Namespace, f.fg.Name, f.feed.Name, label))
+}
+
+func TestRejectedEntry_SkippedOnceALaterOneIsDelivered(t *testing.T) {
+	f := newRejectedFeed(t, "skipped", tmplTitle, map[string]error{titleBad: errRejected})
+
+	for range maxRejectedAttempts - 1 {
+		f.reconcile(titleBad, titleGood, titleNewer)
+		f.assertDelivered()
+		f.assertHeld()
+	}
+
+	assertQuiet(t, f.reconcile(titleBad, titleGood, titleNewer))
+	f.assertDelivered(titleGood, titleNewer)
+	assertEventReason(t, f.recorder, reasonEntrySkipped)
+	fs := f.status()
+	if fs.LastSeenEntry != titleNewer || fs.ETag != "v1" {
+		t.Fatalf("LastSeenEntry = %q, ETag = %q, want the fetch accounted for", fs.LastSeenEntry, fs.ETag)
+	}
+	if fs.LastError != "" || fs.RetryCount != 0 || fs.BackoffUntil != nil {
+		t.Fatalf("status = %+v, want the failure cleared", fs)
+	}
+	if got := f.outcomes(outcomeSkipped); got != 1 {
+		t.Fatalf("skipped outcomes = %v, want 1", got)
+	}
+
+	// Neither the skipped entry nor the delivered ones are posted again.
+	attempts := len(f.sender.attempted)
+	f.reconcile(titleBad, titleGood, titleNewer)
+	if got := len(f.sender.attempted); got != attempts {
+		t.Fatalf("send attempts = %d after another reconcile, want still %d", got, attempts)
+	}
+}
+
+func TestRejectedEntry_HeldUntilALaterEntryAppears(t *testing.T) {
+	f := newRejectedFeed(t, "alone", tmplTitle, map[string]error{titleBad: errRejected})
+
+	for range maxRejectedAttempts + 2 {
+		f.reconcile(titleBad)
+	}
+	f.assertHeld()
+
+	f.reconcile(titleBad, titleGood)
+	f.assertDelivered(titleGood)
+}
+
+func TestRejectedEntry_SeveralInARowAreSkippedTogether(t *testing.T) {
+	// "unrenderable" fails to render: it would otherwise wait forever behind
+	// the rejected entry without retries of its own.
+	template := `{{if eq .Title "unrenderable"}}{{.Title.Nope}}{{else}}{{.Title}}{{end}}`
+	f := newRejectedFeed(t, "several", template, map[string]error{"bad1": errRejected, "bad2": errRejected})
+
+	for range maxRejectedAttempts {
+		f.reconcile("bad1", "unrenderable", "bad2", titleGood)
+	}
+	f.assertDelivered(titleGood)
+	if got := f.outcomes(outcomeSkipped); got != 3 {
+		t.Fatalf("skipped outcomes = %v, want 3", got)
+	}
+	for _, want := range []string{eventReasonSendFailed, eventReasonRenderFailed, eventReasonSendFailed} {
+		ev, _ := nextEvent(f.recorder)
+		if !strings.Contains(ev, reasonEntrySkipped) || !strings.Contains(ev, want) {
+			t.Fatalf("event = %q, want %s for %s", ev, reasonEntrySkipped, want)
+		}
+	}
+}
+
+// A configuration Discord rejects fails every message, so nothing is skipped
+// and each reconcile stops after a bounded number of sends.
+func TestRejectedEntry_HeldWhenEveryEntryIsRejected(t *testing.T) {
+	titles := []string{"a", "b", "c", "d", "e", "f", "g", "h"}
+	errs := map[string]error{}
+	for _, title := range titles {
+		errs[title] = errRejected
+	}
+	f := newRejectedFeed(t, "all", tmplTitle, errs)
+	f.fg.Spec.CatchUpLimit = new(int32(len(titles)))
+
+	for range maxRejectedAttempts {
+		f.sender.attempted = nil
+		f.reconcile(titles...)
+	}
+	f.assertHeld()
+	if got, want := len(f.sender.attempted), 1+maxRejectedProbes; got != want {
+		t.Fatalf("sends in the probing reconcile = %d, want %d", got, want)
+	}
+	assertRetryCount(t, f.status(), maxRejectedAttempts)
+}
+
+// A probe that fails for a reason unrelated to its content proves nothing.
+func TestRejectedEntry_HeldWhenTheProbeFailsOtherwise(t *testing.T) {
+	f := newRejectedFeed(t, "probe-503", tmplTitle, map[string]error{titleBad: errRejected, titleNext: errUnavailable})
+	for range maxRejectedAttempts {
+		f.reconcile(titleBad, titleNext, "last")
+	}
+	f.assertDelivered()
+	f.assertHeld()
+	if got := f.status().LastError; got != errRejected.Error() {
+		t.Fatalf("LastError = %q, want the rejected entry's", got)
+	}
+	if got := f.outcomes(sendErrorOutcome(classServerError)); got != 1 {
+		t.Fatalf("server_error outcomes = %v, want the probe counted once", got)
+	}
+}
+
+func TestRejectedEntry_ProbeRateLimitReachesTheVerdict(t *testing.T) {
+	f := newRejectedFeed(t, "probe-429", tmplTitle, map[string]error{
+		titleBad: errRejected, titleNext: &discord.RateLimitError{RetryAfter: 7 * time.Second},
+	})
+	var verdict attemptVerdict
+	for range maxRejectedAttempts {
+		verdict = f.reconcile(titleBad, titleNext)
+	}
+	if verdict.retryAfter != 7*time.Second || !verdict.pending {
+		t.Fatalf("verdict = %+v, want pending with a 7s wait", verdict)
+	}
+	f.assertHeld()
+}
+
+// Only a 400 blames the entry: any other failure never tries later entries.
+func TestRejectedEntry_OtherFailuresNeverProbe(t *testing.T) {
+	for name, err := range map[string]error{
+		"webhook-gone": &discord.HTTPStatusError{StatusCode: 404, Status: "404 gone"},
+		"forbidden":    &discord.HTTPStatusError{StatusCode: 403, Status: "403 denied"},
+		"unavailable":  errUnavailable,
+		"network":      errors.New(testBoom),
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRejectedFeed(t, "other-"+name, tmplTitle, map[string]error{titleBad: err})
+			for range maxRejectedAttempts + 2 {
+				f.reconcile(titleBad, titleNext)
+			}
+			f.assertDelivered()
+			if slices.Contains(f.sender.attempted, titleNext) {
+				t.Fatalf("attempted = %v, want only the first entry", f.sender.attempted)
+			}
+		})
+	}
+}
+
+func TestRejectedEntry_FilteredEntriesAreNotProbes(t *testing.T) {
+	f := newRejectedFeed(t, "filtered", tmplTitle, map[string]error{titleBad: errRejected})
+	f.feed.Filter = &v1beta1.Filter{Exclude: &v1beta1.FilterRules{Keywords: []string{"noise"}}}
+	for range maxRejectedAttempts {
+		f.reconcile(titleBad, "noise")
+	}
+	f.assertDelivered()
+	f.assertHeld()
+}
