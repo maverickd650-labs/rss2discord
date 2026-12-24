@@ -37,7 +37,7 @@ import (
 const maxRejectedAttempts = 3
 
 // maxRejectedProbes bounds how many later entries one reconcile posts to find
-// one Discord accepts, so a feed whose every message is rejected (a bad
+// one Discord accepts (entries that fail to render cost no request and don't count), so a feed whose every message is rejected (a bad
 // avatarURL, say) costs a handful of requests per backoff, not one per entry.
 const maxRejectedProbes = 5
 
@@ -136,7 +136,7 @@ func isRejected(err error) bool {
 func (d entryDelivery) sendFailed(ctx context.Context, entry rss.Entry, err error, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
 	logf.FromContext(ctx).Error(err, "failed to send Discord message", "url", d.renderer.feed.URL)
 	verdict = d.attempt.record(attemptOutcome{kind: attemptSendFailed}, err)
-	if !isRejected(err) || d.attempt.rejected(d.syncer.stableKey(entry)) < maxRejectedAttempts {
+	if !isRejected(err) || d.attempt.rejected(d.syncer.keys(entry)) < maxRejectedAttempts {
 		return verdict, false
 	}
 	probe, skipped := d.sendPast(ctx, undeliverable{entry: entry, err: err}, later)

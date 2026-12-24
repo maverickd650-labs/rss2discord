@@ -295,9 +295,9 @@ func (s *feedSync) identity(entry rss.Entry) string {
 	return s.ledger.identity(entry)
 }
 
-// stableKey identifies entry across fetches; see deliveryLedger.stableKey.
-func (s *feedSync) stableKey(entry rss.Entry) string {
-	return s.ledger.stableKey(entry)
+// keys identifies entry across fetches; see deliveryLedger.keys.
+func (s *feedSync) keys(entry rss.Entry) []string {
+	return s.ledger.keys(entry)
 }
 
 // markHandled records entry as delivered (or given up on) at the sync's time

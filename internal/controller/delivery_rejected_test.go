@@ -209,14 +209,37 @@ func TestRejectedEntry_OnlyItsOwnRejectionsCount(t *testing.T) {
 	}
 }
 
-// A link whose ref rotates on every fetch is still the same rejected entry.
-func TestDeliveryLedger_StableKeySurvivesARotatingRef(t *testing.T) {
-	key := func(link string) string {
-		entry := rss.Entry{ID: link, IDSource: rss.IDFromLink}
-		return newDeliveryLedger(&v1beta1.FeedStatus{}, []rss.Entry{entry}).stableKey(entry)
+// A rejected link stays the same entry while its ref rotates and while links
+// that differ only by fragment come and go, but those links are not it.
+func TestRejectionCount_FollowsTheEntryAcrossFetches(t *testing.T) {
+	const (
+		v1 = "https://example.com/post#v1"
+		v2 = "https://example.com/post#v2"
+	)
+	cases := map[string]struct {
+		// fetches are the links of each fetch; the first one is rejected.
+		fetches [][]string
+		want    int32
+	}{
+		"rotating ref":             {fetches: [][]string{{"https://example.com/a?ref=1"}, {"https://example.com/a?ref=2"}}, want: 2},
+		"sibling comes and goes":   {fetches: [][]string{{v1}, {v1, v2}, {v1}}, want: 3},
+		"sibling is another entry": {fetches: [][]string{{v1, v2}, {v2, v1}}, want: 1},
 	}
-	if a, b := key("https://example.com/post?ref=1"), key("https://example.com/post?ref=2"); a != b {
-		t.Fatalf("keys differ: %q, %q", a, b)
+	for name, tc := range cases {
+		t.Run(name, func(t *testing.T) {
+			fs := &v1beta1.FeedStatus{}
+			var got int32
+			for _, links := range tc.fetches {
+				entries := make([]rss.Entry, len(links))
+				for i, link := range links {
+					entries[i] = rss.Entry{ID: link, IDSource: rss.IDFromLink}
+				}
+				got = retryStateOf(fs).rejected(newDeliveryLedger(fs, entries).keys(entries[0]))
+			}
+			if got != tc.want {
+				t.Fatalf("rejections = %d, want %d", got, tc.want)
+			}
+		})
 	}
 }
 

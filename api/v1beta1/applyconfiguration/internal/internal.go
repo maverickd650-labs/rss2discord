@@ -91,9 +91,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: count
       type:
         scalar: numeric
-    - name: entry
+    - name: entryKeys
       type:
-        scalar: string
+        list:
+          elementType:
+            scalar: string
+          elementRelationship: atomic
 - name: com.github.maverickd650-labs.rss2discord.api.v1beta1.FeedGroup
   map:
     fields:

@@ -249,12 +249,9 @@ func (l *deliveryLedger) identity(entry rss.Entry) string {
 	return l.recordOf(entry).identity
 }
 
-// stableKey returns the LastSent key that best survives a refetch of entry: its
-// unique stripped identity's when it has one, so a fragment or ref that rotates
-// on every fetch doesn't make it a different entry, else its own.
-func (l *deliveryLedger) stableKey(entry rss.Entry) string {
-	keys := l.recordOf(entry).keys
-	return keys[len(keys)-1]
+// keys returns the LastSent keys that record entry (identityRecord.keys).
+func (l *deliveryLedger) keys(entry rss.Entry) []string {
+	return l.recordOf(entry).keys
 }
 
 // resume looks fs.LastSeenEntry up in the fetch: watermarkNone for an empty
@@ -311,7 +308,7 @@ func (l *deliveryLedger) recordKey(key string, sentAt metav1.Time) {
 // sent reports whether entry was already delivered: recorded in LastSent under
 // its own key, or under its unique stripped identity's.
 func (l *deliveryLedger) sent(entry rss.Entry) bool {
-	for _, key := range l.recordOf(entry).keys {
+	for _, key := range l.keys(entry) {
 		if _, ok := l.sentAtKey(key); ok {
 			return true
 		}

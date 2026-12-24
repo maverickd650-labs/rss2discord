@@ -556,14 +556,18 @@ type FeedStatus struct {
 
 // EntryRejection counts how often Discord has rejected one entry.
 type EntryRejection struct {
-	// entry is the rejected entry's identity hash.
+	// entryKeys are the rejected entry's identity hashes, the keys lastSent
+	// would record it under. An entry sharing any of them is the same entry.
 	// +required
-	// +kubebuilder:validation:MaxLength=64
-	// +kubebuilder:validation:MinLength=1
-	Entry string `json:"entry"`
+	// +listType=atomic
+	// +kubebuilder:validation:MinItems=1
+	// +kubebuilder:validation:MaxItems=2
+	// +kubebuilder:validation:items:MinLength=1
+	// +kubebuilder:validation:items:MaxLength=64
+	EntryKeys []string `json:"entryKeys"`
 
-	// count is how many times Discord has rejected entry. It starts over when
-	// a different entry is rejected.
+	// count is how many times Discord has rejected the entry. It starts over
+	// when a different entry is rejected.
 	// +required
 	// +kubebuilder:validation:Minimum=1
 	Count int32 `json:"count"`

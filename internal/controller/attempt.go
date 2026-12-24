@@ -393,10 +393,10 @@ func (a feedAttempt) pastRetryLimit() bool {
 	return retryStateOf(a.fs).pastLimit(a.cadence.maxRetries)
 }
 
-// rejected counts a rejection by Discord of the entry recorded under key and
+// rejected counts a rejection by Discord of the entry recorded under keys and
 // returns how many it has had; see retryState.rejected.
-func (a feedAttempt) rejected(key string) int32 {
-	return retryStateOf(a.fs).rejected(key)
+func (a feedAttempt) rejected(keys []string) int32 {
+	return retryStateOf(a.fs).rejected(keys)
 }
 
 // backOff extends fs's permanent backoff (retryState.extend, based on

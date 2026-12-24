@@ -22,10 +22,11 @@ package v1beta1
 //
 // EntryRejection counts how often Discord has rejected one entry.
 type EntryRejectionApplyConfiguration struct {
-	// entry is the rejected entry's identity hash.
-	Entry *string `json:"entry,omitempty"`
-	// count is how many times Discord has rejected entry. It starts over when
-	// a different entry is rejected.
+	// entryKeys are the rejected entry's identity hashes, the keys lastSent
+	// would record it under. An entry sharing any of them is the same entry.
+	EntryKeys []string `json:"entryKeys,omitempty"`
+	// count is how many times Discord has rejected the entry. It starts over
+	// when a different entry is rejected.
 	Count *int32 `json:"count,omitempty"`
 }
 
@@ -35,11 +36,13 @@ func EntryRejection() *EntryRejectionApplyConfiguration {
 	return &EntryRejectionApplyConfiguration{}
 }
 
-// WithEntry sets the Entry field in the declarative configuration to the given value
-// and returns the receiver, so that objects can be built by chaining "With" function invocations.
-// If called multiple times, the Entry field is set to the value of the last call.
-func (b *EntryRejectionApplyConfiguration) WithEntry(value string) *EntryRejectionApplyConfiguration {
-	b.Entry = &value
+// WithEntryKeys adds the given value to the EntryKeys field in the declarative configuration
+// and returns the receiver, so that objects can be build by chaining "With" function invocations.
+// If called multiple times, values provided by each call will be appended to the EntryKeys field.
+func (b *EntryRejectionApplyConfiguration) WithEntryKeys(values ...string) *EntryRejectionApplyConfiguration {
+	for i := range values {
+		b.EntryKeys = append(b.EntryKeys, values[i])
+	}
 	return b
 }
 

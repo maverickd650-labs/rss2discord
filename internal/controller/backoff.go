@@ -18,6 +18,7 @@ package controller
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
@@ -186,13 +187,15 @@ func (r retryState) extend(base time.Duration, now time.Time) (firstCapped bool)
 	return firstCapped
 }
 
-// rejected counts one rejection by Discord of the entry recorded under key and
-// returns how many that entry has had. RetryCount can't stand in for it: it
+// rejected counts one rejection by Discord of the entry recorded under keys
+// (deliveryLedger.keys) and returns how many that entry has had. One shared key
+// is enough to be the same entry: which keys an entry has changes as entries
+// with a similar link come and go, and as its own ref rotates. RetryCount can't stand in for it: it
 // counts the feed's failures, whichever entry or cause they had. A rejection of
 // another entry starts the count over.
-func (r retryState) rejected(key string) int32 {
-	next := &v1beta1.EntryRejection{Entry: key, Count: 1}
-	if prev := r.fs.Rejection; prev != nil && prev.Entry == key {
+func (r retryState) rejected(keys []string) int32 {
+	next := &v1beta1.EntryRejection{EntryKeys: slices.Clone(keys), Count: 1}
+	if prev := r.fs.Rejection; prev != nil && slices.ContainsFunc(keys, func(key string) bool { return slices.Contains(prev.EntryKeys, key) }) {
 		next.Count += prev.Count
 	}
 	r.fs.Rejection = next
