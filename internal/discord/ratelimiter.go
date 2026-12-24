@@ -24,7 +24,7 @@ type RateLimiter struct {
 	mu        sync.Mutex
 	cooldowns map[string]time.Time
 	// pacing holds short, advisory waits learned from rate-limit headers on
-	// successful responses (the webhook's bucket is empty until the reset
+	// responses other than a 429 (the webhook's bucket is empty until the reset
 	// time). Unlike cooldowns, callers sleep through these instead of
 	// failing, so a burst of sends is paced rather than 429'd.
 	pacing map[string]time.Time

@@ -19,6 +19,8 @@ package controller
 import (
 	"context"
 	"errors"
+	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -296,6 +298,43 @@ func TestRejectedEntry_HeldWhenEveryEntryIsRejected(t *testing.T) {
 		t.Fatalf("sends in the probing reconcile = %d, want %d", got, want)
 	}
 	assertRetryCount(t, f.status(), maxRejectedAttempts)
+}
+
+// A run of rejected entries longer than the first probing reconcile covers
+// doesn't block the feed for good: each later one probes further.
+func TestRejectedEntry_LongRunIsEventuallyPassed(t *testing.T) {
+	const run = 2*maxRejectedProbes + 1 // the first is held, the rest are probes
+	errs := map[string]error{}
+	titles := make([]string, 0, run+1)
+	for i := range run {
+		title := fmt.Sprintf("bad%d", i)
+		titles, errs[title] = append(titles, title), errRejected
+	}
+	titles = append(titles, titleGood)
+	f := newRejectedFeed(t, "long-run", tmplTitle, errs)
+	f.fg.Spec.CatchUpLimit = new(int32(len(titles)))
+
+	for range maxRejectedAttempts + 1 {
+		f.reconcile(titles...)
+		f.assertDelivered()
+		f.assertHeld()
+	}
+	f.reconcile(titles...)
+	f.assertDelivered(titleGood)
+	f.assertSettled(titleGood)
+}
+
+func TestRejectedProbes_GrowsToTheCap(t *testing.T) {
+	for rejections, want := range map[int32]int{
+		maxRejectedAttempts:     maxRejectedProbes,
+		maxRejectedAttempts + 1: 2 * maxRejectedProbes,
+		maxRejectedAttempts + 9: maxRejectedProbesCap,
+		math.MaxInt32:           maxRejectedProbesCap,
+	} {
+		if got := rejectedProbes(rejections); got != want {
+			t.Errorf("rejectedProbes(%d) = %d, want %d", rejections, got, want)
+		}
+	}
 }
 
 // A probe that fails for a reason unrelated to its content proves nothing.

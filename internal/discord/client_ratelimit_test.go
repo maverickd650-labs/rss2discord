@@ -106,6 +106,24 @@ func TestSendMessage_PacesWhenBucketEmpty(t *testing.T) {
 	}
 }
 
+// TestSendMessage_FailedResponsesPaceToo asserts a rejected send that emptied
+// the bucket paces the next one: it spent the bucket like any other request.
+func TestSendMessage_FailedResponsesPaceToo(t *testing.T) {
+	webhookURL, httpClient := newWebhookServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-RateLimit-Remaining", "0")
+		w.Header().Set("X-RateLimit-Reset-After", "2")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	limiter := NewRateLimiter()
+	c := NewClient(webhookURL, WithHTTPClient(httpClient), WithRateLimiter(limiter))
+	if _, ok := errors.AsType[*HTTPStatusError](c.SendMessageText(t.Context(), "rejected")); !ok {
+		t.Fatal("expected *HTTPStatusError for a 400")
+	}
+	if d := limiter.paceDelay(webhookURL); d <= 0 {
+		t.Fatalf("paceDelay = %v after a 400 that emptied the bucket, want a wait", d)
+	}
+}
+
 // TestSendMessage_LongResetBecomesCooldown asserts a bucket that won't refill
 // within maxPaceWait is surfaced as a RateLimitError instead of blocking.
 func TestSendMessage_LongResetBecomesCooldown(t *testing.T) {

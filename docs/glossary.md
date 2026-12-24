@@ -152,8 +152,8 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   entries before the watermark and already sent ones, but not filtered-out ones -- which would
   never be delivered, so prove nothing -- nor those the catch-up trim left out), otherwise the scan holds. It also owns
   the rejection policy (`sendFailed`): once Discord has rejected an entry (HTTP 400)
-  `maxRejectedAttempts` times, counted per entry by `retryState.rejected`, `sendPast` posts later entries, at most `maxRejectedProbes`, until
-  one is accepted. Only then is the rejected entry skipped, with any passed on the way that
+  `maxRejectedAttempts` times, counted per entry by `retryState.rejected`, `sendPast` posts later entries until
+  one is accepted, or until `rejectedProbes` of them were rejected (`maxRejectedProbes` at first, more after each further rejection). Only then is the rejected entry skipped, with any passed on the way that
   failed too; otherwise everything is held. It is the only caller of
   `groupMetrics.overflow`. Its result is an attempt verdict.
 

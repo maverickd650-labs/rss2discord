@@ -419,6 +419,9 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 		return &RateLimitError{RetryAfter: retryAfter}
 	}
 
+	// A failed request spends the webhook's bucket like a successful one.
+	c.notePacing(p.limiterKey, resp.Header)
+
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &HTTPStatusError{
 			StatusCode: resp.StatusCode,
@@ -426,8 +429,6 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 			Detail:     decodeErrorDetail(resp.Body),
 		}
 	}
-
-	c.notePacing(p.limiterKey, resp.Header)
 	return nil
 }
 
@@ -446,11 +447,11 @@ func (c *Client) SendMessage(ctx context.Context, msg Message) error {
 // longer is better surfaced as a rate limit so the reconcile backs off.
 const maxPaceWait = 5 * time.Second
 
-// notePacing reads Discord's X-RateLimit-* headers from a successful response
-// and, if this send emptied the webhook's bucket, tells the shared limiter so
-// the next send waits for the reset instead of earning a 429. key is the
-// limiter bucket the send waited on and reserved, so pacing lands in the same
-// bucket.
+// notePacing reads Discord's X-RateLimit-* headers from any response but a 429
+// (which carries its own wait) and, if this send emptied the webhook's bucket,
+// tells the shared limiter so the next send waits for the reset instead of
+// earning a 429. key is the limiter bucket the send waited on and reserved, so
+// pacing lands in the same bucket.
 func (c *Client) notePacing(key string, h http.Header) {
 	if c.rateLimiter == nil || strings.TrimSpace(h.Get("X-RateLimit-Remaining")) != "0" {
 		return
