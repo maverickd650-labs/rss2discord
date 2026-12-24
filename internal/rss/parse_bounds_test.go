@@ -109,17 +109,15 @@ func TestParseFeed_RSSBoundsPerItemSlices(t *testing.T) {
 		fmt.Fprintf(&b, `<category> c%d </category>`, i)
 	}
 	b.WriteString(`</item></channel></rss>`)
-	data := []byte(b.String())
-
 	var env rssEnvelope
-	if err := unmarshalXML(data, &env); err != nil {
+	if err := unmarshalXML(strings.NewReader(b.String()), &env); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
 	item := env.Channel.Items[0]
 	assertField(t, "retained media:content elements", len(item.MediaContent), 1)
 	assertField(t, "retained categories", len(item.Categories), maxCategories)
 
-	e := mustParseOne(t, data)
+	e := mustParseOne(t, []byte(b.String()))
 	assertField(t, "image", e.Image, "http://first.png")
 	assertCategories(t, e.Categories)
 }

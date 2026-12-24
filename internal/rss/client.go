@@ -175,16 +175,7 @@ func (c *Client) FetchEntries(ctx context.Context, feedURL string, validators Ca
 		}
 	}
 
-	limitedBody := io.LimitReader(resp.Body, maxFeedResponseBytes+1)
-	data, err := io.ReadAll(limitedBody)
-	if err != nil {
-		return FetchResult{}, err
-	}
-	if len(data) > maxFeedResponseBytes {
-		return FetchResult{}, &ResponseTooLargeError{Limit: maxFeedResponseBytes}
-	}
-
-	entries, feedTitle, err := parseFeed(utf8FromHeader(data, resp.Header.Get("Content-Type")))
+	entries, feedTitle, err := parseBody(resp.Body, resp.Header.Get("Content-Type"))
 	if err != nil {
 		return FetchResult{}, err
 	}

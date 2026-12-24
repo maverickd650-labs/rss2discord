@@ -20,7 +20,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -315,83 +317,61 @@ func TestProcessFeed_FakeSenderSuccess(t *testing.T) {
 	assertOutcomeCountIsOne(t, ns, name, outcomeSent)
 }
 
-// concurrencyFetcher is a FeedFetcher that returns a result whose title
-// identifies the requested URL. Its calls block until the test closes release,
-// and the call for last also waits until every other call has returned, so
-// overlap and completion order are forced rather than left to the scheduler.
-// filled is closed once full calls are in flight together. A wait that is not
-// satisfied within barrierTimeout records a failure instead of hanging.
-type concurrencyFetcher struct {
-	full int
-	last string
-	rest int // calls other than last
+// gatedFetcher is a FeedFetcher whose fetch of a URL returns once the test
+// opens that URL's gate, or the context is cancelled. Its result has entries,
+// and the requested URL as its title.
+type gatedFetcher struct {
+	entries []rss.Entry
+	gates   map[string]chan struct{}
+	errFor  map[string]error
 
-	mu        sync.Mutex
-	inFlight  int
-	peak      int
-	calls     int
-	returned  int
-	timedOut  bool
-	wasFilled bool
-	errFor    map[string]error
-
-	filled   chan struct{}
-	release  chan struct{}
-	restDone chan struct{}
+	mu       sync.Mutex
+	started  []string
+	cache    map[string]rss.CacheValidators
+	inFlight int
 }
 
-const barrierTimeout = 10 * time.Second
-
-func newConcurrencyFetcher(full int, last string, rest int, errFor map[string]error) *concurrencyFetcher {
-	return &concurrencyFetcher{
-		full: full, last: last, rest: rest, errFor: errFor,
-		filled: make(chan struct{}), release: make(chan struct{}), restDone: make(chan struct{}),
+func newGatedFetcher(feeds []v1beta1.FeedSpec) *gatedFetcher {
+	f := &gatedFetcher{
+		gates:  make(map[string]chan struct{}, len(feeds)),
+		errFor: make(map[string]error),
+		cache:  make(map[string]rss.CacheValidators, len(feeds)),
 	}
-}
-
-// wait blocks on ch and reports whether it was closed before barrierTimeout.
-func (f *concurrencyFetcher) wait(ch <-chan struct{}) bool {
-	select {
-	case <-ch:
-		return true
-	case <-time.After(barrierTimeout):
-		f.mu.Lock()
-		f.timedOut = true
-		f.mu.Unlock()
-		return false
+	for _, feed := range feeds {
+		f.gates[feed.URL] = make(chan struct{})
 	}
+	return f
 }
 
-func (f *concurrencyFetcher) FetchEntries(_ context.Context, url string, _ rss.CacheValidators) (rss.FetchResult, error) {
+func (f *gatedFetcher) FetchEntries(ctx context.Context, url string, validators rss.CacheValidators) (rss.FetchResult, error) {
 	f.mu.Lock()
+	f.started = append(f.started, url)
+	f.cache[url] = validators
 	f.inFlight++
-	f.calls++
-	f.peak = max(f.peak, f.inFlight)
-	if f.inFlight == f.full && !f.wasFilled {
-		f.wasFilled = true
-		close(f.filled)
-	}
 	f.mu.Unlock()
-
-	f.wait(f.release)
-	if url == f.last {
-		f.wait(f.restDone)
+	defer func() {
+		f.mu.Lock()
+		f.inFlight--
+		f.mu.Unlock()
+	}()
+	select {
+	case <-f.gates[url]:
+		return rss.FetchResult{FeedTitle: url, Entries: slices.Clone(f.entries)}, f.errFor[url]
+	case <-ctx.Done():
+		return rss.FetchResult{}, ctx.Err()
 	}
-
-	f.mu.Lock()
-	f.inFlight--
-	if url != f.last {
-		if f.returned++; f.returned == f.rest {
-			close(f.restDone)
-		}
-	}
-	f.mu.Unlock()
-	return rss.FetchResult{FeedTitle: url}, f.errFor[url]
 }
 
-// fetchAllGroup returns a FeedGroup with n distinctly named feeds and its
+// counts reports how many fetches have started and how many are still running.
+func (f *gatedFetcher) counts() (started, inFlight int) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.started), f.inFlight
+}
+
+// fetchGroup returns a FeedGroup with n distinctly named feeds and its
 // statuses initialised.
-func fetchAllGroup(n int) (*v1beta1.FeedGroup, []v1beta1.FeedSpec) {
+func fetchGroup(n int) (*v1beta1.FeedGroup, []v1beta1.FeedSpec) {
 	feeds := make([]v1beta1.FeedSpec, n)
 	for i := range feeds {
 		feeds[i].URL = fmt.Sprintf("https://example.com/feed-%d.xml", i)
@@ -403,63 +383,173 @@ func fetchAllGroup(n int) (*v1beta1.FeedGroup, []v1beta1.FeedSpec) {
 	return fg, feeds
 }
 
-// assertOutcomesInInputOrder fails unless got holds one outcome per feed, in
-// input order, with an error only for the feed at index failing.
-func assertOutcomesInInputOrder(t *testing.T, got []fetchOutcome, feeds []v1beta1.FeedSpec, failing int) {
+// assertOwnOutcome fails unless o is the outcome f returned for feed.
+func (f *gatedFetcher) assertOwnOutcome(t *testing.T, feed v1beta1.FeedSpec, o fetchOutcome) {
 	t.Helper()
-	for i, o := range got {
-		if o.result.FeedTitle != feeds[i].URL {
-			t.Fatalf("outcome %d is for %q, want %q (input order)", i, o.result.FeedTitle, feeds[i].URL)
-		}
-		if (o.err != nil) != (i == failing) {
-			t.Fatalf("outcome %d err = %v, want error only at index %d", i, o.err, failing)
-		}
+	if o.result.FeedTitle != feed.URL {
+		t.Fatalf("feed %q came with the outcome of %q", feed.URL, o.result.FeedTitle)
+	}
+	if wantErr := f.errFor[feed.URL]; !errors.Is(o.err, wantErr) {
+		t.Fatalf("feed %q err = %v, want %v", feed.URL, o.err, wantErr)
 	}
 }
 
-func TestFetchAll_InputOrderAndBoundedConcurrency(t *testing.T) {
-	const (
-		n       = maxConcurrentFetches*3 + 1
-		failing = 3
-	)
-	fg, feeds := fetchAllGroup(n)
-	errFor := map[string]error{feeds[failing].URL: errors.New(testBoom)}
-	// Feed 0 completes last, so outcomes in completion order would put it at
-	// the end; fetchAll must still return it first.
-	f := newConcurrencyFetcher(maxConcurrentFetches, feeds[0].URL, n-1, errFor)
+// Every feed is yielded once with its own outcome, a slow one after all those
+// that finish before it, and no more than maxConcurrentFetches feeds are ever
+// started but not yet handled: a finished fetch keeps its place until the caller
+// is done with its feed, so the entries held in memory are bounded, not just the
+// open connections.
+func TestFetchAsCompleted_BoundsFeedsNotYetHandled(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const n = maxConcurrentFetches*2 + 5
+		fg, feeds := fetchGroup(n)
+		slow := feeds[0].URL
+		f := newGatedFetcher(feeds)
+		f.errFor[feeds[3].URL] = errors.New(testBoom)
+		for _, feed := range feeds[1:] {
+			close(f.gates[feed.URL])
+		}
 
-	done := make(chan []fetchOutcome, 1)
-	go func() { done <- fetchAll(t.Context(), f, fg, feeds) }()
+		var handled []string
+		for feed, o := range fetchAsCompleted(t.Context(), f, fg, feeds) {
+			f.assertOwnOutcome(t, feed, o)
+			synctest.Wait()
+			if started, _ := f.counts(); started != min(len(handled)+maxConcurrentFetches, n) {
+				t.Fatalf("%d fetches started with %d feeds handled, want %d", started, len(handled), min(len(handled)+maxConcurrentFetches, n))
+			}
+			if handled = append(handled, feed.URL); len(handled) == n-1 {
+				close(f.gates[slow])
+			}
+		}
+		if got := handled[len(handled)-1]; got != slow {
+			t.Errorf("yielded %q last, want the slow feed %q", got, slow)
+		}
+		slices.Sort(handled)
+		if got := len(slices.Compact(handled)); got != n {
+			t.Fatalf("handled %d distinct feeds, want %d", got, n)
+		}
+	})
+}
 
-	// With maxConcurrentFetches calls held, a bounded fan-out cannot start
-	// another; an unbounded one would within the grace period. A correct
-	// bound never fails this, so the grace only affects how reliably a
-	// regression is caught, not whether the test flakes.
-	filled := f.wait(f.filled)
-	time.Sleep(50 * time.Millisecond)
-	f.mu.Lock()
-	started := f.calls
-	f.mu.Unlock()
-	close(f.release)
-	got := <-done
+// Feeds that time out delay only themselves: spread through a full group, they
+// time out side by side rather than one after the other.
+func TestFetchAsCompleted_SlowFeedsDoNotHoldUpOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 15 * time.Second
+		fg, feeds := fetchGroup(50)
+		f := delayedFetcher{FeedFetcher: &urlFetcher{}, delay: map[string]time.Duration{}}
+		for i := 0; i < len(feeds); i += 10 {
+			f.delay[feeds[i].URL] = timeout
+		}
 
-	if !filled || f.timedOut {
-		t.Fatalf("a barrier timed out: fewer than %d fetches ran at once (peak %d)", maxConcurrentFetches, f.peak)
+		start := time.Now()
+		for range fetchAsCompleted(t.Context(), f, fg, feeds) {
+		}
+		if took := time.Since(start); took != timeout {
+			t.Fatalf("the pass took %v, want one timeout (%v)", took, timeout)
+		}
+	})
+}
+
+// Each feed is fetched with its own validators, also once the window has moved
+// on. The first feed is not due, so a feed's place among the fetches differs
+// from its place in the status, and the last has no validators yet.
+func TestFetchAsCompleted_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
+	fg, feeds := fetchGroup(maxConcurrentFetches + 2)
+	due := feeds[1:]
+	want := make(map[string]rss.CacheValidators, len(due))
+	for i, feed := range feeds[:len(feeds)-1] {
+		status := feedStatusFor(fg, feed.Name)
+		status.ETag, status.LastModified = fmt.Sprintf(`"tag-%d"`, i), fmt.Sprintf("modified-%d", i)
+		want[feed.URL] = rss.CacheValidators{ETag: status.ETag, LastModified: status.LastModified}
 	}
-	if started != maxConcurrentFetches {
-		t.Fatalf("%d fetches started while %d were in flight, want the bound to hold at %d", started, maxConcurrentFetches, maxConcurrentFetches)
+	delete(want, feeds[0].URL)
+	want[feeds[len(feeds)-1].URL] = rss.CacheValidators{}
+
+	f := newGatedFetcher(due)
+	for _, gate := range f.gates {
+		close(gate)
 	}
-	if len(got) != n || f.calls != n {
-		t.Fatalf("got %d outcomes from %d calls, want %d of each", len(got), f.calls, n)
+	for range fetchAsCompleted(t.Context(), f, fg, due) {
 	}
-	assertOutcomesInInputOrder(t, got, feeds, failing)
-	if f.peak != maxConcurrentFetches {
-		t.Fatalf("peak concurrency = %d, want exactly %d", f.peak, maxConcurrentFetches)
+	if !maps.Equal(f.cache, want) {
+		t.Errorf("validators by URL = %+v, want %+v", f.cache, want)
 	}
 }
 
-func TestFetchAll_NoFeeds(t *testing.T) {
-	if got := fetchAll(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil); len(got) != 0 {
-		t.Fatalf("got %d outcomes, want none", len(got))
+// Leaving the loop early, by break or by panic, cancels the fetches still
+// running and waits for them, and starts no more.
+func TestFetchAsCompleted_StoppingEarlyCancelsRunningFetches(t *testing.T) {
+	for name, stop := range map[string]func(){
+		"break": func() {},
+		"panic": func() { panic(testBoom) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				fg, feeds := fetchGroup(maxConcurrentFetches * 2)
+				f := newGatedFetcher(feeds)
+				close(f.gates[feeds[0].URL])
+
+				func() {
+					defer func() { _ = recover() }()
+					for range fetchAsCompleted(t.Context(), f, fg, feeds) {
+						synctest.Wait()
+						stop()
+						break
+					}
+				}()
+
+				if started, inFlight := f.counts(); started != maxConcurrentFetches || inFlight != 0 {
+					t.Fatalf("%d started, %d still running, want %d and 0", started, inFlight, maxConcurrentFetches)
+				}
+			})
+		})
+	}
+}
+
+func TestFetchAsCompleted_NoFeeds(t *testing.T) {
+	for feed := range fetchAsCompleted(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil) {
+		t.Fatalf("yielded %q, want nothing", feed.URL)
+	}
+}
+
+// cannedFetcher answers every fetch of a URL with the same outcome, whatever
+// validators it is sent.
+type cannedFetcher map[string]fetchOutcome
+
+func (f cannedFetcher) FetchEntries(_ context.Context, url string, _ rss.CacheValidators) (rss.FetchResult, error) {
+	out := f[url]
+	out.result.Entries = append([]rss.Entry(nil), out.result.Entries...)
+	return out.result, out.err
+}
+
+// killedFetcher is a cannedFetcher whose fetch of killAt stands for the pod being
+// killed: it calls onKill, which waits for the other feeds to be handled.
+type killedFetcher struct {
+	cannedFetcher
+	killAt string
+	onKill func()
+}
+
+func (f killedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	if url == f.killAt {
+		f.onKill()
+	}
+	return f.cannedFetcher.FetchEntries(ctx, url, v)
+}
+
+// delayedFetcher holds back the fetches of the URLs in delay, so that the other
+// feeds are handled first.
+type delayedFetcher struct {
+	FeedFetcher
+	delay map[string]time.Duration
+}
+
+func (f delayedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	select {
+	case <-time.After(f.delay[url]):
+		return f.FeedFetcher.FetchEntries(ctx, url, v)
+	case <-ctx.Done():
+		return rss.FetchResult{}, ctx.Err()
 	}
 }
