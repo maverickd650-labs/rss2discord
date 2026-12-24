@@ -391,12 +391,12 @@ func (s *feedSync) close(verdict syncVerdict) {
 		clearFailure(s.fs)
 	case syncPending:
 		s.fs.Initialized = true
-		s.prune()
+		s.ledger.prune()
 	case syncAccountedFor:
 		s.fs.Initialized = true
 		s.persistValidators()
 		clearFailure(s.fs)
-		s.prune()
+		s.ledger.prune()
 	default:
 		panic(fmt.Sprintf("feedSync: closed with invalid verdict %v", verdict))
 	}
@@ -412,12 +412,4 @@ func (s *feedSync) persistValidators() {
 	if s.fetch.LastModified != "" {
 		s.fs.LastModified = storableValidator(s.fetch.LastModified, maxLastModifiedChars)
 	}
-}
-
-func (s *feedSync) prune() {
-	if s.ledger == nil {
-		pruneLastSent(s.fs.LastSent, maxLastSentPerFeed)
-		return
-	}
-	s.ledger.prune()
 }
