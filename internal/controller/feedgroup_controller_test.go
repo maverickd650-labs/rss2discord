@@ -1412,6 +1412,8 @@ var _ = Describe("FeedGroup Controller", func() {
 
 			By("Configuring Discord server to rate-limit feed A delivery")
 			discordServer.FailNextRequestsRateLimited(1, "7")
+			// Feeds are handled as their fetches finish; feed A's comes first.
+			reconciler.RSSClient = delayedFetcher{reconciler.RSSClient, map[string]time.Duration{rssServerB.URL(): 2 * time.Second}}
 
 			By("Running reconciliation, where feed A hits rate limiting")
 			result, err := reconcileFeedGroup(ctx, reconciler, feedGroupName)

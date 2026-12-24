@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"testing"
 	"testing/synctest"
@@ -381,56 +382,70 @@ func fetchGroup(n int) (*v1beta1.FeedGroup, []v1beta1.FeedSpec) {
 	return fg, feeds
 }
 
-// assertFetchOf fails unless feed is the one at wantURL and o is the outcome f
-// returned for it.
-func (f *gatedFetcher) assertFetchOf(t *testing.T, wantURL string, feed v1beta1.FeedSpec, o fetchOutcome) {
+// assertOwnOutcome fails unless o is the outcome f returned for feed.
+func (f *gatedFetcher) assertOwnOutcome(t *testing.T, feed v1beta1.FeedSpec, o fetchOutcome) {
 	t.Helper()
-	if feed.URL != wantURL {
-		t.Fatalf("yielded feed %q, want %q (input order)", feed.URL, wantURL)
-	}
 	if o.result.FeedTitle != feed.URL {
 		t.Fatalf("feed %q came with the outcome of %q", feed.URL, o.result.FeedTitle)
 	}
-	if wantErr := f.errFor[wantURL]; !errors.Is(o.err, wantErr) {
+	if wantErr := f.errFor[feed.URL]; !errors.Is(o.err, wantErr) {
 		t.Fatalf("feed %q err = %v, want %v", feed.URL, o.err, wantErr)
 	}
 }
 
-// Outcomes arrive in input order even when the first feed is the slowest, and
-// no more than maxConcurrentFetches feeds are ever started but not yet handled:
-// a finished fetch keeps its place until the caller is done with its feed, so
-// the entries held in memory are bounded, not just the open connections.
-func TestFetchInOrder_BoundsFeedsNotYetHandled(t *testing.T) {
+// Every feed is yielded once with its own outcome, a slow one after all those
+// that finish before it, and no more than maxConcurrentFetches feeds are ever
+// started but not yet handled: a finished fetch keeps its place until the caller
+// is done with its feed, so the entries held in memory are bounded, not just the
+// open connections.
+func TestFetchAsCompleted_BoundsFeedsNotYetHandled(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		const (
-			n       = maxConcurrentFetches*2 + 5
-			failing = 3
-		)
+		const n = maxConcurrentFetches*2 + 5
 		fg, feeds := fetchGroup(n)
+		slow := feeds[0].URL
 		f := newGatedFetcher(feeds)
-		f.errFor[feeds[failing].URL] = errors.New(testBoom)
+		f.errFor[feeds[3].URL] = errors.New(testBoom)
 		for _, feed := range feeds[1:] {
 			close(f.gates[feed.URL])
 		}
-		go func() {
-			synctest.Wait()
-			if started, inFlight := f.counts(); started != maxConcurrentFetches || inFlight != 1 {
-				t.Errorf("behind a slow first feed: %d started, %d running, want %d and 1", started, inFlight, maxConcurrentFetches)
-			}
-			close(f.gates[feeds[0].URL])
-		}()
 
-		handled := 0
-		for feed, o := range fetchInOrder(t.Context(), f, fg, feeds) {
-			f.assertFetchOf(t, feeds[handled].URL, feed, o)
+		var handled []string
+		for feed, o := range fetchAsCompleted(t.Context(), f, fg, feeds) {
+			f.assertOwnOutcome(t, feed, o)
 			synctest.Wait()
-			if started, _ := f.counts(); started != min(handled+maxConcurrentFetches, n) {
-				t.Fatalf("%d fetches started while handling feed %d, want %d", started, handled, min(handled+maxConcurrentFetches, n))
+			if started, _ := f.counts(); started != min(len(handled)+maxConcurrentFetches, n) {
+				t.Fatalf("%d fetches started with %d feeds handled, want %d", started, len(handled), min(len(handled)+maxConcurrentFetches, n))
 			}
-			handled++
+			if handled = append(handled, feed.URL); len(handled) == n-1 {
+				close(f.gates[slow])
+			}
 		}
-		if handled != n {
-			t.Fatalf("handled %d feeds, want %d", handled, n)
+		if got := handled[len(handled)-1]; got != slow {
+			t.Errorf("yielded %q last, want the slow feed %q", got, slow)
+		}
+		slices.Sort(handled)
+		if got := len(slices.Compact(handled)); got != n {
+			t.Fatalf("handled %d distinct feeds, want %d", got, n)
+		}
+	})
+}
+
+// Feeds that time out delay only themselves: spread through a full group, they
+// time out side by side rather than one after the other.
+func TestFetchAsCompleted_SlowFeedsDoNotHoldUpOthers(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const timeout = 15 * time.Second
+		fg, feeds := fetchGroup(50)
+		f := delayedFetcher{FeedFetcher: &urlFetcher{}, delay: map[string]time.Duration{}}
+		for i := 0; i < len(feeds); i += 10 {
+			f.delay[feeds[i].URL] = timeout
+		}
+
+		start := time.Now()
+		for range fetchAsCompleted(t.Context(), f, fg, feeds) {
+		}
+		if took := time.Since(start); took != timeout {
+			t.Fatalf("the pass took %v, want one timeout (%v)", took, timeout)
 		}
 	})
 }
@@ -438,7 +453,7 @@ func TestFetchInOrder_BoundsFeedsNotYetHandled(t *testing.T) {
 // Each feed is fetched with its own validators, also once the window has moved
 // on. The first feed is not due, so a feed's place among the fetches differs
 // from its place in the status, and the last has no validators yet.
-func TestFetchInOrder_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
+func TestFetchAsCompleted_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
 	fg, feeds := fetchGroup(maxConcurrentFetches + 2)
 	due := feeds[1:]
 	want := make(map[string]rss.CacheValidators, len(due))
@@ -454,7 +469,7 @@ func TestFetchInOrder_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
 	for _, gate := range f.gates {
 		close(gate)
 	}
-	for range fetchInOrder(t.Context(), f, fg, due) {
+	for range fetchAsCompleted(t.Context(), f, fg, due) {
 	}
 	if !maps.Equal(f.cache, want) {
 		t.Errorf("validators by URL = %+v, want %+v", f.cache, want)
@@ -463,7 +478,7 @@ func TestFetchInOrder_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
 
 // Leaving the loop early, by break or by panic, cancels the fetches still
 // running and waits for them, and starts no more.
-func TestFetchInOrder_StoppingEarlyCancelsRunningFetches(t *testing.T) {
+func TestFetchAsCompleted_StoppingEarlyCancelsRunningFetches(t *testing.T) {
 	for name, stop := range map[string]func(){
 		"break": func() {},
 		"panic": func() { panic(testBoom) },
@@ -476,7 +491,7 @@ func TestFetchInOrder_StoppingEarlyCancelsRunningFetches(t *testing.T) {
 
 				func() {
 					defer func() { _ = recover() }()
-					for range fetchInOrder(t.Context(), f, fg, feeds) {
+					for range fetchAsCompleted(t.Context(), f, fg, feeds) {
 						synctest.Wait()
 						stop()
 						break
@@ -491,8 +506,8 @@ func TestFetchInOrder_StoppingEarlyCancelsRunningFetches(t *testing.T) {
 	}
 }
 
-func TestFetchInOrder_NoFeeds(t *testing.T) {
-	for feed := range fetchInOrder(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil) {
+func TestFetchAsCompleted_NoFeeds(t *testing.T) {
+	for feed := range fetchAsCompleted(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil) {
 		t.Fatalf("yielded %q, want nothing", feed.URL)
 	}
 }
@@ -508,7 +523,7 @@ func (f cannedFetcher) FetchEntries(_ context.Context, url string, _ rss.CacheVa
 }
 
 // killedFetcher is a cannedFetcher whose fetch of killAt stands for the pod being
-// killed: it calls onKill once the feeds ahead of it have been handled.
+// killed: it calls onKill, which waits for the other feeds to be handled.
 type killedFetcher struct {
 	cannedFetcher
 	killAt string
@@ -520,4 +535,20 @@ func (f killedFetcher) FetchEntries(ctx context.Context, url string, v rss.Cache
 		f.onKill()
 	}
 	return f.cannedFetcher.FetchEntries(ctx, url, v)
+}
+
+// delayedFetcher holds back the fetches of the URLs in delay, so that the other
+// feeds are handled first.
+type delayedFetcher struct {
+	FeedFetcher
+	delay map[string]time.Duration
+}
+
+func (f delayedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	select {
+	case <-time.After(f.delay[url]):
+		return f.FeedFetcher.FetchEntries(ctx, url, v)
+	case <-ctx.Done():
+		return rss.FetchResult{}, ctx.Err()
+	}
 }

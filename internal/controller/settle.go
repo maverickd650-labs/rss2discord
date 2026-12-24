@@ -102,8 +102,8 @@ func (g *groupSync) settleWebhookError(ctx context.Context, err error) (ctrl.Res
 
 // settlePanic settles a reconcile interrupted by a feed panic. It requeues
 // using the retry cadence and surfaces the panic on the Ready condition without
-// advancing ObservedGeneration, so feeds after the panicking one remain due on
-// the retry. It returns only an error so Reconcile can return
+// advancing ObservedGeneration, so the feeds the pass had not got to remain
+// due on the retry. It returns only an error so Reconcile can return
 // errors.Join(panicked, g.settlePanic(ctx, panicked)).
 func (g *groupSync) settlePanic(ctx context.Context, panicked *feedPanic) error {
 	_, err := g.settle(ctx, retryRequeue(g.cadence), panicked, false)

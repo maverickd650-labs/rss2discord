@@ -22,6 +22,7 @@ import (
 	"slices"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"k8s.io/apimachinery/pkg/runtime"
@@ -40,7 +41,7 @@ const (
 )
 
 // urlFetcher is a FeedFetcher that answers every feed with the same result and
-// records which URLs were fetched. fetchInOrder calls it from concurrent
+// records which URLs were fetched. fetchAsCompleted calls it from concurrent
 // goroutines, so the record is guarded; read it only after reconcilePass
 // returns.
 type urlFetcher struct {
@@ -55,6 +56,12 @@ func (f *urlFetcher) FetchEntries(_ context.Context, url string, _ rss.CacheVali
 	defer f.mu.Unlock()
 	f.fetched = append(f.fetched, url)
 	return f.result, nil
+}
+
+// feedAFirst answers both feeds of a passGroup with result, feed-b's a minute
+// after feed-a's, so that feed-a is handled first. Use it in a synctest bubble.
+func feedAFirst(result rss.FetchResult) FeedFetcher {
+	return delayedFetcher{&urlFetcher{result: result}, map[string]time.Duration{passFeedB: time.Minute}}
 }
 
 // passGroup is a two-feed FeedGroup (feed-a, feed-b) with ensured statuses.
@@ -78,37 +85,39 @@ func testPass(fg *v1beta1.FeedGroup, fetcher FeedFetcher, sender MessageSender) 
 }
 
 // A Discord rate limit stops the fold: every feed shares the webhook, so the
-// feeds after the 429 are not attempted, and the verdict carries the wait.
+// feeds not yet handled at the 429 are not attempted, and the verdict carries the wait.
 func TestReconcilePass_RateLimitStopsLaterFeeds(t *testing.T) {
-	fg := passGroup(t, "fg-ratelimit")
-	sender := &fakeSender{results: []error{&discord.RateLimitError{RetryAfter: 7 * time.Second}}}
+	synctest.Test(t, func(t *testing.T) {
+		fg := passGroup(t, "fg-ratelimit")
+		sender := &fakeSender{results: []error{&discord.RateLimitError{RetryAfter: 7 * time.Second}}}
 
-	verdict, plan := reconcilePass(t.Context(), testPass(fg, &urlFetcher{result: oneEntryFetch()}, sender))
+		verdict, plan := reconcilePass(t.Context(), testPass(fg, feedAFirst(oneEntryFetch()), sender))
 
-	if verdict.retryAfter != 7*time.Second || !verdict.retry {
-		t.Fatalf("verdict = %+v, want a retry after 7s", verdict)
-	}
-	if len(sender.sent) != 1 {
-		t.Fatalf("sender called %d times, want 1 (the second feed must not be attempted)", len(sender.sent))
-	}
-	if a := feedStatusFor(fg, testFeedName(passFeedA)); a.LastError == "" || a.LastChecked == nil {
-		t.Errorf("feed-a status = %+v, want the rate limit recorded", a)
-	}
-	if b := feedStatusFor(fg, testFeedName(passFeedB)); b.LastChecked != nil || b.LastError != "" || b.RetryCount != 0 {
-		t.Errorf("feed-b status = %+v, want untouched", b)
-	}
-	if len(plan.active) != 2 {
-		t.Errorf("plan.active = %d feeds, want both planned", len(plan.active))
-	}
+		if verdict.retryAfter != 7*time.Second || !verdict.retry {
+			t.Fatalf("verdict = %+v, want a retry after 7s", verdict)
+		}
+		if len(sender.sent) != 1 {
+			t.Fatalf("sender called %d times, want 1 (the second feed must not be attempted)", len(sender.sent))
+		}
+		if a := feedStatusFor(fg, testFeedName(passFeedA)); a.LastError == "" || a.LastChecked == nil {
+			t.Errorf("feed-a status = %+v, want the rate limit recorded", a)
+		}
+		if b := feedStatusFor(fg, testFeedName(passFeedB)); b.LastChecked != nil || b.LastError != "" || b.RetryCount != 0 {
+			t.Errorf("feed-b status = %+v, want untouched", b)
+		}
+		if len(plan.active) != 2 {
+			t.Errorf("plan.active = %d feeds, want both planned", len(plan.active))
+		}
 
-	r := &FeedGroupReconciler{Client: fakeApplyClient()}
-	res, err := r.openGroupSync(fg).settlePass(t.Context(), plan, verdict)
-	if err != nil {
-		t.Fatalf("settlePass error: %v", err)
-	}
-	if res.RequeueAfter != 7*time.Second {
-		t.Errorf("settlePass RequeueAfter = %v, want 7s", res.RequeueAfter)
-	}
+		r := &FeedGroupReconciler{Client: fakeApplyClient()}
+		res, err := r.openGroupSync(fg).settlePass(t.Context(), plan, verdict)
+		if err != nil {
+			t.Fatalf("settlePass error: %v", err)
+		}
+		if res.RequeueAfter != 7*time.Second {
+			t.Errorf("settlePass RequeueAfter = %v, want 7s", res.RequeueAfter)
+		}
+	})
 }
 
 func TestReconcilePass_WithoutRateLimitEveryFeedIsProcessed(t *testing.T) {
@@ -146,22 +155,24 @@ func TestReconcilePass_CheckpointsAfterFeedsThatPosted(t *testing.T) {
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			fg := passGroup(t, "fg-checkpoint")
-			sender := &fakeSender{results: tc.sends}
-			pass := testPass(fg, &urlFetcher{result: oneEntryFetch()}, sender)
-			got := 0
-			pass.checkpoint = func(context.Context) {
-				got++
-				if a := feedStatusFor(fg, testFeedName(passFeedA)); len(a.LastSent) == 0 || len(sender.sent) != 1 {
-					t.Errorf("checkpointed after %d sends with feed-a's LastSent = %v, want its post recorded before feed-b's", len(sender.sent), a.LastSent)
+			synctest.Test(t, func(t *testing.T) {
+				fg := passGroup(t, "fg-checkpoint")
+				sender := &fakeSender{results: tc.sends}
+				pass := testPass(fg, feedAFirst(oneEntryFetch()), sender)
+				got := 0
+				pass.checkpoint = func(context.Context) {
+					got++
+					if a := feedStatusFor(fg, testFeedName(passFeedA)); len(a.LastSent) == 0 || len(sender.sent) != 1 {
+						t.Errorf("checkpointed after %d sends with feed-a's LastSent = %v, want its post recorded before feed-b's", len(sender.sent), a.LastSent)
+					}
 				}
-			}
 
-			reconcilePass(t.Context(), pass)
+				reconcilePass(t.Context(), pass)
 
-			if got != tc.want {
-				t.Fatalf("checkpointed %d times, want %d", got, tc.want)
-			}
+				if got != tc.want {
+					t.Fatalf("checkpointed %d times, want %d", got, tc.want)
+				}
+			})
 		})
 	}
 }
