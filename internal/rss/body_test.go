@@ -2,6 +2,7 @@ package rss
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -14,32 +15,32 @@ const smallFeed = `<rss><channel><title>F</title><item><guid>1</guid><title>T</t
 
 // What went wrong with the response takes precedence over what the parser made
 // of it: with streaming, the parser meets a bad body first, or finishes a
-// complete document ahead of the fault.
+// complete document ahead of the fault. The errors are compared by their exact
+// text, which a *ParseError wrapping them would prefix.
 func TestParseBody_ReportsTransferFailuresOverParseResults(t *testing.T) {
 	cut := errors.New("connection reset")
+	tooLarge := &ResponseTooLargeError{Limit: maxFeedResponseBytes}
 	padding := strings.Repeat(" ", maxFeedResponseBytes)
-	for _, contentType := range []string{"text/xml", latin1Type} {
-		for name, tc := range map[string]struct {
-			body     io.Reader
-			tooLarge bool
-		}{
-			"cut off inside the document":   {body: io.MultiReader(strings.NewReader(smallFeed[:40]), iotest.ErrReader(cut))},
-			"cut off after the document":    {body: io.MultiReader(strings.NewReader(smallFeed), iotest.ErrReader(cut))},
-			"over the cap inside a feed":    {body: strings.NewReader(`<rss><channel><title>` + padding), tooLarge: true},
-			"over the cap after a feed":     {body: strings.NewReader(smallFeed + padding), tooLarge: true},
-			"over the cap after broken XML": {body: strings.NewReader(`<rss></nope>` + padding), tooLarge: true},
-		} {
-			t.Run(contentType+"/"+name, func(t *testing.T) {
-				entries, _, err := parseBody(tc.body, contentType)
-				if _, isParse := errors.AsType[*ParseError](err); err == nil || isParse || entries != nil {
-					t.Fatalf("got %d entries, err %T %v, want only the transfer failure", len(entries), err, err)
-				}
-				if _, tooLarge := errors.AsType[*ResponseTooLargeError](err); tooLarge != tc.tooLarge {
-					t.Fatalf("err = %v, want too large = %v", err, tc.tooLarge)
-				}
-				if !tc.tooLarge && !errors.Is(err, cut) {
-					t.Fatalf("err = %v, want %v", err, cut)
-				}
+	cases := []struct {
+		name string
+		body string
+		// fault is what reading past body's text returns.
+		fault error
+		want  error
+	}{
+		{name: "cut off inside the document", body: smallFeed[:40], fault: cut, want: cut},
+		{name: "cut off after the document", body: smallFeed, fault: cut, want: cut},
+		{name: "over the cap inside a feed", body: `<rss><channel><title>` + padding, fault: io.EOF, want: tooLarge},
+		{name: "over the cap after a feed", body: smallFeed + padding, fault: io.EOF, want: tooLarge},
+		{name: "over the cap after broken XML", body: `<rss></nope>` + padding, fault: io.EOF, want: tooLarge},
+	}
+	for _, tc := range cases {
+		for _, contentType := range []string{"text/xml", latin1Type} {
+			t.Run(tc.name+"/"+contentType, func(t *testing.T) {
+				body := io.MultiReader(strings.NewReader(tc.body), iotest.ErrReader(tc.fault))
+				entries, _, err := parseBody(body, contentType)
+				assertField(t, "error", fmt.Sprint(err), tc.want.Error())
+				assertField(t, "entry count", len(entries), 0)
 			})
 		}
 	}
@@ -48,9 +49,11 @@ func TestParseBody_ReportsTransferFailuresOverParseResults(t *testing.T) {
 func TestParseBody_AcceptsABodyExactlyAtTheCap(t *testing.T) {
 	body := smallFeed + strings.Repeat(" ", maxFeedResponseBytes-len(smallFeed))
 	entries, title, err := parseBody(strings.NewReader(body), "text/xml")
-	if err != nil || len(entries) != 1 || title != "F" {
-		t.Fatalf("got %d entries, title %q, err %v", len(entries), title, err)
+	if err != nil {
+		t.Fatal(err)
 	}
+	assertField(t, "entry count", len(entries), 1)
+	assertField(t, "title", title, "F")
 }
 
 // The parser stops at the root element's end tag, but the rest of the body is

@@ -374,6 +374,21 @@ func fetchGroup(n int) (*v1beta1.FeedGroup, []v1beta1.FeedSpec) {
 	return fg, feeds
 }
 
+// assertFetchOf fails unless feed is want and o is the outcome a gatedFetcher
+// returned for it, with wantErr.
+func assertFetchOf(t *testing.T, feed v1beta1.FeedSpec, o fetchOutcome, want v1beta1.FeedSpec, wantErr error) {
+	t.Helper()
+	if feed.URL != want.URL {
+		t.Fatalf("yielded feed %q, want %q (input order)", feed.URL, want.URL)
+	}
+	if o.result.FeedTitle != feed.URL {
+		t.Fatalf("feed %q came with the outcome of %q", feed.URL, o.result.FeedTitle)
+	}
+	if !errors.Is(o.err, wantErr) {
+		t.Fatalf("feed %q err = %v, want %v", feed.URL, o.err, wantErr)
+	}
+}
+
 // Outcomes arrive in input order even when the first feed is the slowest, and
 // no more than maxConcurrentFetches feeds are ever started but not yet handled:
 // a finished fetch keeps its place until the caller is done with its feed, so
@@ -400,12 +415,7 @@ func TestFetchInOrder_BoundsFeedsNotYetHandled(t *testing.T) {
 
 		handled := 0
 		for feed, o := range fetchInOrder(t.Context(), f, fg, feeds) {
-			if feed.URL != feeds[handled].URL || o.result.FeedTitle != feed.URL {
-				t.Fatalf("feed %d is %q with the outcome of %q, want %q", handled, feed.URL, o.result.FeedTitle, feeds[handled].URL)
-			}
-			if (o.err != nil) != (handled == failing) {
-				t.Fatalf("feed %d err = %v, want an error only for feed %d", handled, o.err, failing)
-			}
+			assertFetchOf(t, feed, o, feeds[handled], f.errFor[feeds[handled].URL])
 			synctest.Wait()
 			if started, _ := f.counts(); started != min(handled+maxConcurrentFetches, n) {
 				t.Fatalf("%d fetches started while handling feed %d, want %d", started, handled, min(handled+maxConcurrentFetches, n))
