@@ -177,16 +177,21 @@ func TestReconcilePass_CheckpointsAfterFeedsThatPosted(t *testing.T) {
 	}
 }
 
-// A feed that posted before it was rate limited is checkpointed too: the
-// fetches left running are waited for before the caller can settle.
+// A feed that posted before it was rate limited is checkpointed too, while the
+// other fetches are still running: stopping them can take a while, and the
+// caller can't settle until they have.
 func TestReconcilePass_CheckpointsAFeedRateLimitedPartWay(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		fg := passGroup(t, "fg-checkpoint-ratelimit")
 		sender := &fakeSender{results: []error{nil, &discord.RateLimitError{RetryAfter: time.Second}}}
-		fetch := rss.FetchResult{Entries: []rss.Entry{guidEntry("first", 0), guidEntry("second", 1)}}
-		pass := testPass(fg, feedAFirst(fetch), sender)
-		saved := 0
+		fetcher := newGatedFetcher(fg.Spec.Feeds)
+		fetcher.entries = []rss.Entry{guidEntry("first", 0), guidEntry("second", 1)}
+		close(fetcher.gates[passFeedA])
+		pass := testPass(fg, fetcher, sender)
+		saved, running := 0, 0
 		pass.checkpoint = func(context.Context) {
+			synctest.Wait()
+			_, running = fetcher.counts()
 			saved = len(feedStatusFor(fg, testFeedName(passFeedA)).LastSent)
 		}
 
@@ -197,6 +202,9 @@ func TestReconcilePass_CheckpointsAFeedRateLimitedPartWay(t *testing.T) {
 		}
 		if saved != 1 {
 			t.Fatalf("checkpoint recorded %d posts, want 1", saved)
+		}
+		if running != 1 {
+			t.Fatalf("%d fetches running at the checkpoint, want feed-b's", running)
 		}
 	})
 }

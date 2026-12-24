@@ -318,11 +318,12 @@ func TestProcessFeed_FakeSenderSuccess(t *testing.T) {
 }
 
 // gatedFetcher is a FeedFetcher whose fetch of a URL returns once the test
-// opens that URL's gate, or the context is cancelled. Its result's title is the
-// requested URL.
+// opens that URL's gate, or the context is cancelled. Its result has entries,
+// and the requested URL as its title.
 type gatedFetcher struct {
-	gates  map[string]chan struct{}
-	errFor map[string]error
+	entries []rss.Entry
+	gates   map[string]chan struct{}
+	errFor  map[string]error
 
 	mu       sync.Mutex
 	started  []string
@@ -355,7 +356,7 @@ func (f *gatedFetcher) FetchEntries(ctx context.Context, url string, validators 
 	}()
 	select {
 	case <-f.gates[url]:
-		return rss.FetchResult{FeedTitle: url}, f.errFor[url]
+		return rss.FetchResult{FeedTitle: url, Entries: slices.Clone(f.entries)}, f.errFor[url]
 	case <-ctx.Done():
 		return rss.FetchResult{}, ctx.Err()
 	}
