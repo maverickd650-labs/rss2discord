@@ -190,6 +190,9 @@ type deliveryLedger struct {
 	// claims counts how many of the fetch's entries each identity could stand
 	// for: an entry's stripped identity, and its own identity when that differs.
 	claims map[string]int
+	// futureFrom is the index of the first entry set aside as future-dated
+	// (see setFutureAside), or len(entries) when none is.
+	futureFrom int
 }
 
 // newDeliveryLedger builds the ledger for fs over entries, the whole fetch
@@ -201,6 +204,8 @@ func newDeliveryLedger(fs *v1beta1.FeedStatus, entries []rss.Entry) *deliveryLed
 		ids:     make([]identityRecord, len(entries)),
 		byRef:   make(map[entryRef]int, len(entries)),
 		claims:  make(map[string]int),
+
+		futureFrom: len(entries),
 	}
 	for i, entry := range entries {
 		rec := describeEntry(entry)
@@ -320,17 +325,28 @@ func (l *deliveryLedger) sent(entry rss.Entry) bool {
 // markHandled records entry as delivered (or given up on) at now and moves the
 // watermark to it. It is recorded under its own key and, when it is unique in
 // the fetch, its stripped identity's too, so a later rotation of its fragment or
-// ref still finds it.
+// ref still finds it. For an entry set aside as future-dated the watermark moves
+// to the newest entry that isn't.
 func (l *deliveryLedger) markHandled(entry rss.Entry, now metav1.Time) {
 	rec := l.recordOf(entry)
-	for _, key := range rec.keys {
-		l.recordKey(key, now)
+	l.recordKeys(rec, now)
+	if i, ok := l.byRef[refOf(entry)]; ok && i >= l.futureFrom {
+		l.markNewest()
+		return
 	}
 	l.fs.LastSeenEntry = rec.mark
 }
 
-// markNewest moves the watermark to the newest entry of the fetch without
-// recording anything as sent. The fetch must be non-empty.
+// recordKeys writes every key of rec to LastSent at sentAt.
+func (l *deliveryLedger) recordKeys(rec identityRecord, sentAt metav1.Time) {
+	for _, key := range rec.keys {
+		l.recordKey(key, sentAt)
+	}
+}
+
+// markNewest moves the watermark to the newest entry of the fetch, not counting
+// any set aside as future-dated, without recording anything as sent. The fetch
+// must be non-empty.
 func (l *deliveryLedger) markNewest() {
-	l.setWatermark(len(l.entries) - 1)
+	l.setWatermark(l.futureFrom - 1)
 }

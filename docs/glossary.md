@@ -53,6 +53,13 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   status can't store (too long, or with a control character the API server rejects) is kept as
   a digest (`clampWatermark`).
 
+**Future-dated entry** (`deliveryLedger.setFutureAside`, `future_entries.go`)
+: An entry dated more than `futureDatedAfter` (24h) past the reconcile, usually a typo. It is
+  delivered like any other but set aside: it never becomes the watermark, where it would hide
+  everything published before its date, and only its `LastSent` keys, which are never pruned
+  while it is set aside, say it was sent. With more than `maxFutureDated` (10) of them in a
+  fetch, or nothing else in it, the feed is read by date alone.
+
 **Watermark lookup** (`watermarkLookup`, `deliveryLedger.resume`, `ledger.go`)
 : Where a feed's watermark stands against the ledger's fetch, as one value: `watermarkNone` (no
   watermark stored), `watermarkFound` (it stands for the entry at `index`, matched by

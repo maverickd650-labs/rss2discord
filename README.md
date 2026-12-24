@@ -493,6 +493,8 @@ Common issues:
 - An entry that can't be rendered is skipped (Warning Event `EntrySkipped`, `skipped` metric outcome) once the group's `retries` are exhausted, so it doesn't block newer entries — but only if other entries in the feed do render. If the template fails for every entry, they are held until you fix it.
 - An entry Discord rejects (HTTP 400, e.g. for a malformed image URL) is retried with the same backoff. From its third rejection the operator also tries the entries behind it, and once one of those is delivered the rejected entry is skipped (`EntrySkipped`, as above), along with any entry in between that was also rejected or failed to render, even if that was its first attempt. If the next 5 are rejected too, the cause is probably the feed's settings (such as `avatarURL` or `forumPost`), and all of them are held; each later retry tries 5 more, up to 50, in case it is a long run of bad entries.
 
+- An entry dated more than a day in the future (usually a typo) is posted once and doesn't hold back later entries. A feed with more than 10 such entries is treated as dating them on purpose and is read strictly by date: a new entry dated before the last one posted is skipped.
+
 ## References
 
 - [Kubebuilder Documentation](https://book.kubebuilder.io)
