@@ -34,7 +34,7 @@ const (
 )
 
 // urlFetcher is a FeedFetcher that answers every feed with the same result and
-// records which URLs were fetched. fetchAll calls it from concurrent
+// records which URLs were fetched. fetchInOrder calls it from concurrent
 // goroutines, so the record is guarded; read it only after reconcilePass
 // returns.
 type urlFetcher struct {

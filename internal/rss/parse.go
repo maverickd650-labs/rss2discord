@@ -20,6 +20,7 @@ import (
 	"bytes"
 	"encoding/xml"
 	"fmt"
+	"io"
 	"strings"
 	"time"
 
@@ -123,21 +124,22 @@ func (c *entryList[E]) UnmarshalXML(d *xml.Decoder, start xml.StartElement) erro
 	return nil
 }
 
-// unmarshalXML decodes data into v using encoding/xml, with a CharsetReader
+// unmarshalXML decodes the document read from r into v using encoding/xml, with a CharsetReader
 // so feeds that declare a non-UTF-8 encoding (ISO-8859-1/windows-1252 are
 // common among older or non-English-language publishers) decode instead of
 // failing outright; encoding/xml has no charset support of its own.
-func unmarshalXML(data []byte, v any) error {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+func unmarshalXML(r io.Reader, v any) error {
+	decoder := xml.NewDecoder(r)
 	decoder.CharsetReader = charset.NewReaderLabel
 	return decoder.Decode(v)
 }
 
-// rootElement returns the XML name (local name and namespace) of data's outermost
-// element ("rss", "feed", or "RDF", typically), reading only as far as that first
-// start tag rather than decoding the whole document.
-func rootElement(data []byte) (xml.Name, error) {
-	decoder := xml.NewDecoder(bytes.NewReader(data))
+// rootElement returns the XML name (local name and namespace) of the outermost
+// element ("rss", "feed", or "RDF", typically) of the document read from r. It
+// decodes no further than that first start tag, though the decoder's buffering
+// may read a little past it.
+func rootElement(r io.Reader) (xml.Name, error) {
+	decoder := xml.NewDecoder(r)
 	decoder.CharsetReader = charset.NewReaderLabel
 	for {
 		tok, err := decoder.Token()
@@ -150,30 +152,41 @@ func rootElement(data []byte) (xml.Name, error) {
 	}
 }
 
-// parseFeed parses an RSS 2.0, Atom or RSS 1.0 (RDF) document into its
-// entries and the feed's own title ("" if it has none). Every failure is a
-// *ParseError.
+// parseFeed is parseFeedFrom for a document already in memory.
 func parseFeed(data []byte) ([]Entry, string, error) {
-	entries, title, err := parseFeedDocument(data)
+	return parseFeedFrom(bytes.NewReader(data))
+}
+
+// parseFeedFrom parses an RSS 2.0, Atom or RSS 1.0 (RDF) document into its
+// entries and the feed's own title ("" if it has none), decoding it as it is
+// read so that the raw document is never held in memory. It stops at the end
+// of the root element, leaving anything after it unread. Every failure is a
+// *ParseError, including an error r itself returned.
+func parseFeedFrom(r io.Reader) ([]Entry, string, error) {
+	entries, title, err := parseFeedDocument(r)
 	if err != nil {
 		return nil, "", &ParseError{Err: err}
 	}
 	return entries, title, nil
 }
 
-func parseFeedDocument(data []byte) ([]Entry, string, error) {
-	root, err := rootElement(data)
+func parseFeedDocument(r io.Reader) ([]Entry, string, error) {
+	// The root element decides how the document is decoded, so what was read to
+	// find it is kept and replayed ahead of the rest.
+	var prolog bytes.Buffer
+	root, err := rootElement(io.TeeReader(r, &prolog))
 	if err != nil {
 		return nil, "", err
 	}
+	doc := io.MultiReader(&prolog, r)
 
 	switch strings.ToLower(root.Local) {
 	case "rss":
-		return parseRSS(data)
+		return parseRSS(doc)
 	case "feed":
-		return parseAtom(data, root.Space)
+		return parseAtom(doc, root.Space)
 	case "rdf":
-		return parseRDF(data)
+		return parseRDF(doc)
 	default:
 		return nil, "", &UnrecognizedFormatError{Root: root.Local}
 	}
