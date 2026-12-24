@@ -42,11 +42,12 @@ import (
 // whole history.
 const maxLastSentPerFeed = 50
 
-// clampWatermark returns id unchanged when it fits in FeedStatus.LastSeenEntry,
-// otherwise a stable digest of it. Applied on both the store and compare
-// sides, so a long identity still matches itself across reconciles.
+// clampWatermark returns id unchanged when FeedStatus.LastSeenEntry can store
+// it, otherwise (it is too long, or has an unstorableRune) a stable digest of
+// it. Applied on both the store and compare sides, so such an identity still
+// matches itself across reconciles.
 func clampWatermark(id string) string {
-	if len(id) <= maxStatusTextBytes {
+	if len(id) <= maxStatusTextBytes && !hasUnstorableRune(id) {
 		return id
 	}
 	sum := sha256.Sum256([]byte(id))
