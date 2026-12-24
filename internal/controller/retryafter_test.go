@@ -20,11 +20,13 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
+	"github.com/maverickd650-labs/rss2discord/internal/discord"
 	"github.com/maverickd650-labs/rss2discord/internal/rss"
 )
 
@@ -39,40 +41,118 @@ func TestReconcilePass_FeedRetryAfterIsHonoured(t *testing.T) {
 
 func checkRetryAfterHonoured(t *testing.T, status int) {
 	t.Helper()
-	fg := passGroup(t, "fg-retry-after")
-	fg.Spec.Interval, fg.Spec.RetryInterval = "1h", "5m"
-	fg.Spec.Feeds = fg.Spec.Feeds[:1]
-	fg.Status.Feeds = fg.Status.Feeds[:1]
-	cad := cadenceOf(&fg.Spec)
-	fetcher := &fakeFetcher{err: &rss.HTTPStatusError{StatusCode: status, RetryAfter: 20 * time.Minute}}
-	// pass runs one reconcile pass at now, checks how many fetches there have
-	// been in all, and returns the wait before the next pass.
-	pass := func(now time.Time, wantFetches int) time.Duration {
-		t.Helper()
-		verdict, plan := reconcilePass(context.Background(), fg, fetcher, &fakeSender{}, nil, cad, now, false)
-		if fetcher.fetchCalls != wantFetches {
-			t.Fatalf("fetched %d times, want %d", fetcher.fetchCalls, wantFetches)
+	synctest.Test(t, func(t *testing.T) {
+		g := newWaitingGroup(t, status, 20*time.Minute)
+
+		assertWait(t, g.pass(1), 20*time.Minute)
+		if got := g.fg.Status.Feeds[0].RetryCount; got != 1 {
+			t.Fatalf("RetryCount = %d, want 1: the failure still counts", got)
 		}
-		return plan.requeue(cad, verdict.retry, verdict.retryAfter).wait()
-	}
 
-	// The deadline is read from the wall clock, so the passes are too.
-	start := time.Now()
-	pass(start, 1)
-	fs := &fg.Status.Feeds[0]
-	if !retryStateOf(fs).active(start.Add(20*time.Minute - time.Second)) {
-		t.Fatalf("BackoffUntil = %v, want 20m after %v", fs.BackoffUntil, start)
-	}
-	if fs.RetryCount != 1 {
-		t.Fatalf("RetryCount = %d, want 1: the failure still counts", fs.RetryCount)
-	}
+		time.Sleep(5 * time.Minute)
+		assertWait(t, g.pass(1), 15*time.Minute) // the wait is not over
 
-	mid := start.Add(5 * time.Minute)
-	wait := pass(mid, 1) // the wait is not over
-	if off := wait - 15*time.Minute; off.Abs() > time.Minute {
-		t.Fatalf("next reconcile in %v, want when the wait ends (about 15m), not the 1h poll", wait)
+		time.Sleep(15*time.Minute + time.Second)
+		g.pass(2)
+	})
+}
+
+// waitingGroup is a one-feed group (poll 1h, retry 5m) whose feed always
+// answers with a Retry-After. Use it in a synctest bubble.
+type waitingGroup struct {
+	t       *testing.T
+	fg      *v1beta1.FeedGroup
+	fetcher *fakeFetcher
+}
+
+func newWaitingGroup(t *testing.T, status int, retryAfter time.Duration) waitingGroup {
+	t.Helper()
+	fg := passGroup(t, "fg-retry-after")
+	fg.Spec.Interval, fg.Spec.RetryInterval, fg.Spec.Retries = "1h", "5m", new(int32(3))
+	fg.Spec.Feeds, fg.Status.Feeds = fg.Spec.Feeds[:1], fg.Status.Feeds[:1]
+	return waitingGroup{t, fg, &fakeFetcher{err: &rss.HTTPStatusError{StatusCode: status, RetryAfter: retryAfter}}}
+}
+
+// pass runs one reconcile pass now, checks how many fetches there have been in
+// all, and returns the wait before the next pass.
+func (g waitingGroup) pass(wantFetches int) time.Duration {
+	g.t.Helper()
+	p := testPass(g.fg, g.fetcher, &fakeSender{})
+	p.now = time.Now()
+	verdict, plan := reconcilePass(g.t.Context(), p)
+	if g.fetcher.fetchCalls != wantFetches {
+		g.t.Fatalf("fetched %d times, want %d", g.fetcher.fetchCalls, wantFetches)
 	}
-	pass(mid.Add(wait), 2)
+	return plan.requeue(p.cadence, verdict.retry, verdict.retryAfter).wait()
+}
+
+// assertWait allows for the second a stored deadline is rounded up by.
+func assertWait(t *testing.T, got, want time.Duration) {
+	t.Helper()
+	if got < want || got > want+time.Second {
+		t.Fatalf("next reconcile in %v, want %v", got, want)
+	}
+}
+
+// The pass that records the wait schedules its end even with no retries left.
+func TestReconcilePass_FeedRetryAfterWakesWithRetriesExhausted(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newWaitingGroup(t, http.StatusServiceUnavailable, 20*time.Minute)
+		g.fg.Spec.Retries = new(int32(1))
+		assertWait(t, g.pass(1), 20*time.Minute)
+	})
+}
+
+// A wait shorter than the retry interval doesn't speed the retry up.
+func TestReconcilePass_ShortFeedRetryAfterKeepsRetryInterval(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := newWaitingGroup(t, http.StatusServiceUnavailable, 30*time.Second)
+		assertWait(t, g.pass(1), 5*time.Minute)
+	})
+}
+
+// The time a pass takes comes off the wake time it planned at its start.
+func TestReconcilePass_WakeTimeAllowsForThePass(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fg := passGroup(t, "fg-slow-pass")
+		fg.Spec.Interval = "1h"
+		checked := metav1.NewTime(time.Now().Add(-50 * time.Minute))
+		feedStatusFor(fg, testFeedName(passFeedA)).LastChecked = &checked
+		p := testPass(fg, feedAFirst(rss.FetchResult{NotModified: true}), &fakeSender{}) // feed-b takes a minute
+		p.now = time.Now()
+		if _, plan := reconcilePass(t.Context(), p); plan.nextDue != 9*time.Minute {
+			t.Fatalf("nextDue = %v, want 9m: due in 10m, less the minute the pass took", plan.nextDue)
+		}
+	})
+}
+
+// abandonedFetcher answers feed-a with an entry, and feed-b with a Retry-After
+// only once the pass has been cut short, so that it is never yielded.
+type abandonedFetcher struct{ waiting fakeFetcher }
+
+func (f *abandonedFetcher) FetchEntries(ctx context.Context, url string, v rss.CacheValidators) (rss.FetchResult, error) {
+	if url == passFeedB {
+		<-ctx.Done() // the pass was cut short; the refusal raced with it
+		return f.waiting.FetchEntries(ctx, url, v)
+	}
+	return oneEntryFetch(), nil
+}
+
+// A Discord rate limit ends the pass, but a wait another feed's server asked
+// for is still recorded.
+func TestReconcilePass_RateLimitKeepsAnotherFeedsRetryAfter(t *testing.T) {
+	fg := passGroup(t, "fg-ratelimit-wait")
+	fetcher := &abandonedFetcher{fakeFetcher{err: &rss.HTTPStatusError{StatusCode: 429, RetryAfter: time.Hour}}}
+	sender := &fakeSender{results: []error{&discord.RateLimitError{RetryAfter: 7 * time.Second}}}
+
+	verdict, _ := reconcilePass(t.Context(), testPass(fg, fetcher, sender))
+
+	if verdict.retryAfter != 7*time.Second || len(sender.sent) != 1 {
+		t.Fatalf("verdict = %+v with %d sends, want Discord's 7s and one send", verdict, len(sender.sent))
+	}
+	if b := feedStatusFor(fg, testFeedName(passFeedB)); !retryStateOf(b).active(time.Now().Add(59 * time.Minute)) {
+		t.Fatalf("feed-b BackoffUntil = %v, want an hour from now", b.BackoffUntil)
+	}
 }
 
 // Without the header a transient failure keeps its usual schedule.

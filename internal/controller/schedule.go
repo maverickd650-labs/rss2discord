@@ -59,6 +59,26 @@ func (p *feedPlan) boundNextDue(until time.Duration) {
 	}
 }
 
+// advance accounts for the time a pass took: nextDue was measured when the plan
+// was made, and the requeue is counted from when the pass ends.
+func (p *feedPlan) advance(elapsed time.Duration) {
+	if p.nextDue > 0 {
+		p.nextDue = max(p.nextDue-elapsed, 1) // zero would mean no wake time
+	}
+}
+
+// wakeForWaits bounds nextDue by the waits that the servers of the feeds just
+// fetched asked for (Retry-After), as of now. The plan was made before those
+// fetches, so it doesn't know of them.
+func (p *feedPlan) wakeForWaits(feedGroup *v1beta1.FeedGroup, now time.Time) {
+	for _, feed := range p.active {
+		fs := feedStatusFor(feedGroup, feed.Name)
+		if retryStateOf(fs).active(now) && runOf(fs).serverRequested() {
+			p.boundNextDue(fs.BackoffUntil.Sub(now))
+		}
+	}
+}
+
 // planFeeds decides, as of now, which of the group's feeds to fetch. Suspended
 // feeds are skipped. A feed in permanent-failure
 // backoff is skipped next, before the due check: backoff outranks the "failing

@@ -411,7 +411,7 @@ func TestFetchAsCompleted_BoundsFeedsNotYetHandled(t *testing.T) {
 		}
 
 		var handled []string
-		for feed, o := range fetchAsCompleted(t.Context(), f, fg, feeds) {
+		for feed, o := range fetchAsCompleted(t.Context(), f, fg, feeds, nil) {
 			f.assertOwnOutcome(t, feed, o)
 			synctest.Wait()
 			if started, _ := f.counts(); started != min(len(handled)+maxConcurrentFetches, n) {
@@ -443,7 +443,7 @@ func TestFetchAsCompleted_SlowFeedsDoNotHoldUpOthers(t *testing.T) {
 		}
 
 		start := time.Now()
-		for range fetchAsCompleted(t.Context(), f, fg, feeds) {
+		for range fetchAsCompleted(t.Context(), f, fg, feeds, nil) {
 		}
 		if took := time.Since(start); took != timeout {
 			t.Fatalf("the pass took %v, want one timeout (%v)", took, timeout)
@@ -470,7 +470,7 @@ func TestFetchAsCompleted_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) 
 	for _, gate := range f.gates {
 		close(gate)
 	}
-	for range fetchAsCompleted(t.Context(), f, fg, due) {
+	for range fetchAsCompleted(t.Context(), f, fg, due, nil) {
 	}
 	if !maps.Equal(f.cache, want) {
 		t.Errorf("validators by URL = %+v, want %+v", f.cache, want)
@@ -480,9 +480,12 @@ func TestFetchAsCompleted_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) 
 // Leaving the loop early, by break or by panic, cancels the fetches still
 // running and waits for them, and starts no more.
 func TestFetchAsCompleted_StoppingEarlyCancelsRunningFetches(t *testing.T) {
-	for name, stop := range map[string]func(){
-		"break": func() {},
-		"panic": func() { panic(testBoom) },
+	for name, tc := range map[string]struct {
+		stop          func()
+		wantAbandoned int
+	}{
+		"break": {func() {}, maxConcurrentFetches - 1},
+		"panic": {func() { panic(testBoom) }, 0},
 	} {
 		t.Run(name, func(t *testing.T) {
 			synctest.Test(t, func(t *testing.T) {
@@ -490,11 +493,16 @@ func TestFetchAsCompleted_StoppingEarlyCancelsRunningFetches(t *testing.T) {
 				f := newGatedFetcher(feeds)
 				close(f.gates[feeds[0].URL])
 
+				abandoned := 0
 				func() {
-					defer func() { _ = recover() }()
-					for range fetchAsCompleted(t.Context(), f, fg, feeds) {
+					defer func() {
+						if v := recover(); v != nil && v != testBoom {
+							panic(v)
+						}
+					}()
+					for range fetchAsCompleted(t.Context(), f, fg, feeds, func(v1beta1.FeedSpec, fetchOutcome) { abandoned++ }) {
 						synctest.Wait()
-						stop()
+						tc.stop()
 						break
 					}
 				}()
@@ -502,13 +510,16 @@ func TestFetchAsCompleted_StoppingEarlyCancelsRunningFetches(t *testing.T) {
 				if started, inFlight := f.counts(); started != maxConcurrentFetches || inFlight != 0 {
 					t.Fatalf("%d started, %d still running, want %d and 0", started, inFlight, maxConcurrentFetches)
 				}
+				if abandoned != tc.wantAbandoned {
+					t.Fatalf("%d outcomes abandoned, want %d", abandoned, tc.wantAbandoned)
+				}
 			})
 		})
 	}
 }
 
 func TestFetchAsCompleted_NoFeeds(t *testing.T) {
-	for feed := range fetchAsCompleted(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil) {
+	for feed := range fetchAsCompleted(t.Context(), &fakeFetcher{}, &v1beta1.FeedGroup{}, nil, nil) {
 		t.Fatalf("yielded %q, want nothing", feed.URL)
 	}
 }

@@ -166,7 +166,7 @@ An author or footer whose template renders blank for an entry is left out of tha
 | `lastSent` | `map[string]Time` | When each recently sent entry was sent, keyed by entry identity hash. Bounded at 50 per feed. |
 | `etag`, `lastModified` | `string` | Conditional-GET validators from the last 200 response. |
 | `retryCount` | `int32` | Consecutive failures in the current failure run. |
-| `backoffUntil` | `Time` | The feed isn't fetched before this: a permanent failure's backoff, or the wait the feed's server asked for with `Retry-After`. |
+| `backoffUntil` | `Time` | The feed isn't fetched before this: a permanent failure's backoff, or the wait the feed's server asked for with `Retry-After` (at least `retryInterval`, at most 24h). |
 | `rejection` | `object` | The entry Discord is rejecting (HTTP 400): its identity hashes (`entryKeys`) and how many times it has been rejected (`count`). |
 | `lastError` | `string` | The last failure's message, at most 2048 bytes. |
 

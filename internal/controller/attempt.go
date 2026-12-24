@@ -265,7 +265,9 @@ func (run feedRun) newAttempt(fs *v1beta1.FeedStatus) feedAttempt {
 // limit; at the reconcile RetryCount first equals it (== rather than >=, so an
 // ongoing failure doesn't re-fire) one Warning Event announces the exhaustion.
 // A fetch answered with Retry-After (429 or 503) is transient, but also sets
-// BackoffUntil, so the feed is left alone for as long as its server asked.
+// BackoffUntil, so the feed is left alone for as long as its server asked (at
+// least the RetryInterval), and asks for no retry: the group is woken for the
+// deadline instead.
 func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 	o, class := o.resolve(err)
 	if label := o.metricLabel(class); label != "" {
@@ -373,15 +375,17 @@ func (a feedAttempt) failed(phase failurePhase, class failureClass, eventReason 
 	}
 
 	// A feed that said when to come back (Retry-After) is not fetched before
-	// then. The failure still counts and is retried like any transient one:
-	// planFeeds skips the feed until the wait is over and wakes the group for it.
-	if statusErr, ok := errors.AsType[*rss.HTTPStatusError](err); ok && statusErr.RetryAfter > 0 {
-		state.deferFor(statusErr.RetryAfter, a.recordedAt().UTC())
+	// then, nor sooner than any other retry. The failure still counts, but asks
+	// for no retry: the group is woken for the deadline itself (wakeForWaits,
+	// planFeeds).
+	wait := requestedWait(err)
+	if wait > 0 {
+		state.deferFor(max(wait, a.cadence.retry), a.recordedAt().UTC())
 	}
 
 	maxRetries := a.cadence.maxRetries
 	if state.belowLimit(maxRetries) {
-		return attemptVerdict{retry: true}
+		return attemptVerdict{retry: wait == 0}
 	}
 	// Fire the persistent-failure Event exactly once, the reconcile this
 	// feed's retries are first exhausted -- not on every subsequent reconcile
@@ -393,6 +397,15 @@ func (a feedAttempt) failed(phase failurePhase, class failureClass, eventReason 
 		a.warn(eventReason, eventActionRetriesExhausted, "feed %s: giving up after exhausting retries: %v", a.url, err)
 	}
 	return attemptVerdict{}
+}
+
+// requestedWait is how long the feed's server asked, in the fetch error err, to
+// be left alone; 0 when it didn't.
+func requestedWait(err error) time.Duration {
+	if statusErr, ok := errors.AsType[*rss.HTTPStatusError](err); ok {
+		return statusErr.RetryAfter
+	}
+	return 0
 }
 
 // pastRetryLimit reports whether the failure just recorded came after the
