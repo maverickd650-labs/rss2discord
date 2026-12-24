@@ -56,8 +56,8 @@ const (
 	outcomeSendError   = "send_error"
 	outcomeRenderError = "render_error"
 	outcomeRateLimited = "rate_limited"
-	// outcomeSkipped is an entry dropped after exhausting retries so it stops
-	// blocking the feed behind it (see attemptEntrySkipped).
+	// outcomeSkipped is an entry given up on (it kept failing to render or Discord
+	// kept rejecting it) so it stops blocking the feed behind it (see attemptEntrySkipped).
 	outcomeSkipped = "skipped"
 )
 

@@ -28,8 +28,9 @@ import (
 	"github.com/maverickd650-labs/rss2discord/internal/rss"
 )
 
-// maxRejectedAttempts is how many failed attempts in a row an entry Discord
-// rejects (see isRejected) gets before delivery tries the entries behind it.
+// maxRejectedAttempts is how many times Discord must reject an entry (see
+// isRejected) before delivery tries the entries behind it. Only that entry's own
+// rejections count (see retryState.rejected).
 // It is not spec.retries, which counts transient failures: a rejection backs
 // off exponentially from the first one, so a high spec.retries would hold the
 // feed for days.
@@ -135,7 +136,7 @@ func isRejected(err error) bool {
 func (d entryDelivery) sendFailed(ctx context.Context, entry rss.Entry, err error, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
 	logf.FromContext(ctx).Error(err, "failed to send Discord message", "url", d.renderer.feed.URL)
 	verdict = d.attempt.record(attemptOutcome{kind: attemptSendFailed}, err)
-	if !isRejected(err) || !d.attempt.reached(maxRejectedAttempts) {
+	if !isRejected(err) || d.attempt.rejected(d.syncer.stableKey(entry)) < maxRejectedAttempts {
 		return verdict, false
 	}
 	probe, skipped := d.sendPast(ctx, undeliverable{entry: entry, err: err}, later)

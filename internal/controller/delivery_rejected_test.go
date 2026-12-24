@@ -25,6 +25,7 @@ import (
 	"time"
 
 	"github.com/prometheus/client_golang/prometheus/testutil"
+	apimeta "k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/client-go/tools/events"
 
 	"github.com/maverickd650-labs/rss2discord/api/v1beta1"
@@ -132,6 +133,9 @@ func (f *rejectedFeed) assertETag(want string) {
 func (f *rejectedFeed) assertSettled(lastSeen string) {
 	f.t.Helper()
 	fs := f.status()
+	if fs.RejectedEntry != "" || fs.RejectedCount != 0 {
+		f.t.Fatalf("rejection count = %q, %d, want it cleared", fs.RejectedEntry, fs.RejectedCount)
+	}
 	if fs.LastSeenEntry != lastSeen || fs.LastError != "" {
 		f.t.Fatalf("LastSeenEntry = %q, LastError = %q, want %q and no error", fs.LastSeenEntry, fs.LastError, lastSeen)
 	}
@@ -168,6 +172,51 @@ func TestRejectedEntry_SkippedOnceALaterOneIsDelivered(t *testing.T) {
 	f.reconcile(titleBad, titleGood, titleNewer)
 	if got := len(f.sender.attempted); got != attempts {
 		t.Fatalf("send attempts = %d after another reconcile, want still %d", got, attempts)
+	}
+}
+
+// An entry's rejections are its own: neither another entry's nor other failures
+// of the feed bring it closer to being skipped.
+func TestRejectedEntry_OnlyItsOwnRejectionsCount(t *testing.T) {
+	const gone = "withdrawn entry"
+	for name, before := range map[string]func(f *rejectedFeed){
+		"another entry's rejections": func(f *rejectedFeed) {
+			f.sender.errs[gone] = errRejected
+			for range maxRejectedAttempts - 1 {
+				f.reconcile(gone, titleBad, titleGood)
+			}
+		},
+		"server errors": func(f *rejectedFeed) {
+			f.sender.errs[titleBad] = errUnavailable
+			for range maxRejectedAttempts - 1 {
+				f.reconcile(titleBad, titleGood)
+			}
+			f.sender.errs[titleBad] = errRejected
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := newRejectedFeed(t, "own-count", tmplTitle, map[string]error{titleBad: errRejected})
+			before(f)
+			for range maxRejectedAttempts - 1 {
+				f.reconcile(titleBad, titleGood)
+				f.assertDelivered()
+				f.assertHeld()
+			}
+			f.reconcile(titleBad, titleGood)
+			f.assertDelivered(titleGood)
+			f.assertSettled(titleGood)
+		})
+	}
+}
+
+// A link whose ref rotates on every fetch is still the same rejected entry.
+func TestDeliveryLedger_StableKeySurvivesARotatingRef(t *testing.T) {
+	key := func(link string) string {
+		entry := rss.Entry{ID: link, IDSource: rss.IDFromLink}
+		return newDeliveryLedger(&v1beta1.FeedStatus{}, []rss.Entry{entry}).stableKey(entry)
+	}
+	if a, b := key("https://example.com/post?ref=1"), key("https://example.com/post?ref=2"); a != b {
+		t.Fatalf("keys differ: %q, %q", a, b)
 	}
 }
 
@@ -254,6 +303,16 @@ func TestRejectedEntry_ProbeRateLimitReachesTheVerdict(t *testing.T) {
 		t.Fatalf("verdict = %+v, want pending with a 7s wait", verdict)
 	}
 	f.assertHeld()
+	// The status still explains the entry holding the feed, not the probe.
+	if got := f.status().LastError; got != errRejected.Error() {
+		t.Fatalf("LastError = %q, want the rejected entry's", got)
+	}
+	if c := apimeta.FindStatusCondition(f.status().Conditions, v1beta1.FeedConditionTypeDelivered); c == nil || c.Reason != reasonClientError {
+		t.Fatalf("Delivered = %+v, want reason %s", c, reasonClientError)
+	}
+	if got := f.outcomes(outcomeRateLimited); got != 1 {
+		t.Fatalf("rate_limited outcomes = %v, want the probe counted once", got)
+	}
 }
 
 // Only a 400 blames the entry: any other failure never tries later entries.

@@ -295,6 +295,11 @@ func (s *feedSync) identity(entry rss.Entry) string {
 	return s.ledger.identity(entry)
 }
 
+// stableKey identifies entry across fetches; see deliveryLedger.stableKey.
+func (s *feedSync) stableKey(entry rss.Entry) string {
+	return s.ledger.stableKey(entry)
+}
+
 // markHandled records entry as delivered (or given up on) at the sync's time
 // and moves the watermark to it.
 func (s *feedSync) markHandled(entry rss.Entry) {

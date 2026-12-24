@@ -249,6 +249,14 @@ func (l *deliveryLedger) identity(entry rss.Entry) string {
 	return l.recordOf(entry).identity
 }
 
+// stableKey returns the LastSent key that best survives a refetch of entry: its
+// unique stripped identity's when it has one, so a fragment or ref that rotates
+// on every fetch doesn't make it a different entry, else its own.
+func (l *deliveryLedger) stableKey(entry rss.Entry) string {
+	keys := l.recordOf(entry).keys
+	return keys[len(keys)-1]
+}
+
 // resume looks fs.LastSeenEntry up in the fetch: watermarkNone for an empty
 // watermark, else watermarkFound at the first entry whose identity matches it
 // exactly or, for a watermark that kept a fragment or ref and so came from a

@@ -53,8 +53,7 @@ const (
 	// attemptProbeFailed: a send made only to find out whether a later entry
 	// gets past one Discord keeps rejecting (entryDelivery.sendPast) failed.
 	// It is counted like any failed send but leaves the feed's status, which
-	// describes the rejected entry, alone. A *discord.RateLimitError is
-	// recorded as attemptRateLimited instead.
+	// describes the rejected entry, alone, even when Discord rate limited it.
 	attemptProbeFailed
 	// attemptEntrySkipped: an entry that keeps failing to render or that
 	// Discord keeps rejecting was given up on so the feed behind it can
@@ -90,7 +89,12 @@ func (o attemptOutcome) metricLabel(class failureClass) string {
 	switch o.kind {
 	case attemptFetchFailed:
 		return fetchErrorOutcome(class)
-	case attemptSendFailed, attemptProbeFailed:
+	case attemptProbeFailed:
+		if class == classRateLimited {
+			return outcomeRateLimited
+		}
+		return sendErrorOutcome(class)
+	case attemptSendFailed:
 		return sendErrorOutcome(class)
 	case attemptRenderFailed:
 		return outcomeRenderError
@@ -115,7 +119,9 @@ func (o attemptOutcome) resolve(err error) (attemptOutcome, failureClass) {
 	switch o.kind {
 	case attemptFetchFailed:
 		return o, classifyFetchError(err)
-	case attemptSendFailed, attemptProbeFailed:
+	case attemptProbeFailed:
+		return o, classifySendError(err)
+	case attemptSendFailed:
 		if _, ok := errors.AsType[*discord.RateLimitError](err); ok {
 			return attemptOutcome{kind: attemptRateLimited}, classRateLimited
 		}
@@ -148,6 +154,16 @@ func (v attemptVerdict) fold(other attemptVerdict) attemptVerdict {
 		retryAfter: max(v.retryAfter, other.retryAfter),
 		pending:    v.pending || other.pending,
 	}
+}
+
+// rateLimitVerdict is the verdict of a send Discord rate limited with err: retry
+// after the wait it asked for, the entry still pending.
+func rateLimitVerdict(err error) attemptVerdict {
+	verdict := attemptVerdict{retry: true, pending: true}
+	if rateLimitErr, ok := errors.AsType[*discord.RateLimitError](err); ok {
+		verdict.retryAfter = rateLimitErr.RetryAfter
+	}
+	return verdict
 }
 
 // settlement is the syncVerdict for a feedSync whose send loop ended with v.
@@ -215,7 +231,8 @@ func (run feedRun) newAttempt(fs *v1beta1.FeedStatus) feedAttempt {
 //   - attemptRateLimited: LastError, outcome rate_limited, Delivered False
 //     RateLimited; retry, with the wait Discord asked for; pending. No retry is
 //     spent.
-//   - attemptProbeFailed: the send_error outcome metric only; pending.
+//   - attemptProbeFailed: the send_error or rate_limited outcome metric only;
+//     pending, and for a rate limit retry with the wait Discord asked for.
 //   - attemptSent: failure cleared, outcome sent, Delivered True.
 //   - attemptEntrySkipped: failure cleared, outcome skipped, Delivered False
 //     EntrySkipped and a Warning Event.
@@ -270,16 +287,15 @@ func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 		return verdict
 
 	case attemptProbeFailed:
+		if class == classRateLimited {
+			return rateLimitVerdict(err)
+		}
 		return attemptVerdict{pending: true}
 
 	case attemptRateLimited:
 		a.fs.LastError = errText(err)
 		a.setCondition(v1beta1.FeedConditionTypeDelivered, metav1.ConditionFalse, reasonRateLimited, err.Error())
-		verdict := attemptVerdict{retry: true, pending: true}
-		if rateLimitErr, ok := errors.AsType[*discord.RateLimitError](err); ok {
-			verdict.retryAfter = rateLimitErr.RetryAfter
-		}
-		return verdict
+		return rateLimitVerdict(err)
 
 	case attemptSent:
 		clearFailure(a.fs)
@@ -298,7 +314,7 @@ func (a feedAttempt) record(o attemptOutcome, err error) attemptVerdict {
 		clearFailure(a.fs)
 		a.setCondition(v1beta1.FeedConditionTypeDelivered, metav1.ConditionFalse, reasonEntrySkipped,
 			fmt.Sprintf("skipped entry %q after %s: %v", clampText(o.entry, 100), reason, err))
-		a.warn(reasonEntrySkipped, eventActionSkippedEntry, "feed %s: skipped entry %q after exhausting retries (%s): %v",
+		a.warn(reasonEntrySkipped, eventActionSkippedEntry, "feed %s: skipped entry %q after %s: %v",
 			a.url, clampText(o.entry, 100), reason, err)
 		return attemptVerdict{}
 
@@ -374,10 +390,10 @@ func (a feedAttempt) pastRetryLimit() bool {
 	return retryStateOf(a.fs).pastLimit(a.cadence.maxRetries)
 }
 
-// reached reports whether the current run of failures counts at least n, the
-// one just recorded included.
-func (a feedAttempt) reached(n int32) bool {
-	return !retryStateOf(a.fs).belowLimit(n)
+// rejected counts a rejection by Discord of the entry recorded under key and
+// returns how many it has had; see retryState.rejected.
+func (a feedAttempt) rejected(key string) int32 {
+	return retryStateOf(a.fs).rejected(key)
 }
 
 // backOff extends fs's permanent backoff (retryState.extend, based on

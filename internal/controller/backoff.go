@@ -33,10 +33,10 @@ import (
 // price for a feed that recovers on its own without a spec edit.
 const maxPermanentBackoff = 6 * time.Hour
 
-// retryState is the phase-independent view of a feed's retry count and
-// permanent backoff. It is the one place that reads, writes or clears
-// FeedStatus.RetryCount and FeedStatus.BackoffUntil and performs the retry-limit
-// and backoff calculations. It is a view over the status, not a copy, so
+// retryState is the phase-independent view of a feed's retry count, permanent
+// backoff and rejection count. It is the one place that reads, writes or clears
+// FeedStatus.RetryCount, BackoffUntil, RejectedEntry and RejectedCount and
+// performs the retry-limit and backoff calculations. It is a view over the status, not a copy, so
 // changes land directly on FeedStatus. Its operations never inspect Reachable.
 type retryState struct {
 	fs *v1beta1.FeedStatus
@@ -186,13 +186,29 @@ func (r retryState) extend(base time.Duration, now time.Time) (firstCapped bool)
 	return firstCapped
 }
 
-// clear ends the run: it ends the backoff and resets RetryCount with it.
+// rejected counts one rejection by Discord of the entry recorded under key and
+// returns how many that entry has had. RetryCount can't stand in for it: it
+// counts the feed's failures, whichever entry or cause they had. A rejection of
+// another entry starts the count over.
+func (r retryState) rejected(key string) int32 {
+	if r.fs.RejectedEntry != key {
+		r.fs.RejectedEntry = key
+		r.fs.RejectedCount = 0
+	}
+	r.fs.RejectedCount++
+	return r.fs.RejectedCount
+}
+
+// clear ends the run: it ends the backoff and resets RetryCount and the
+// rejection count with it.
 // Leaving RetryCount at its old value would make the next extend compute
 // base*2^oldRetryCount, which jumps straight back to maxPermanentBackoff on the
 // first retry. LastError is not touched (see clearFailure).
 func (r retryState) clear() {
 	r.fs.BackoffUntil = nil
 	r.fs.RetryCount = 0
+	r.fs.RejectedEntry = ""
+	r.fs.RejectedCount = 0
 }
 
 // sendCaused reports whether the backoff represented by this retryRun came

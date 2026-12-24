@@ -243,6 +243,12 @@ var schemaYAML = typed.YAMLObject(`types:
     - name: name
       type:
         scalar: string
+    - name: rejectedCount
+      type:
+        scalar: numeric
+    - name: rejectedEntry
+      type:
+        scalar: string
     - name: retryCount
       type:
         scalar: numeric
