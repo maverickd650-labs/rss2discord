@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"sync"
 	"testing"
@@ -434,38 +435,29 @@ func TestFetchInOrder_BoundsFeedsNotYetHandled(t *testing.T) {
 	})
 }
 
+// Each feed is fetched with its own validators, also once the window has moved
+// on. The first feed is not due, so a feed's place among the fetches differs
+// from its place in the status, and the last has no validators yet.
 func TestFetchInOrder_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
 	fg, feeds := fetchGroup(maxConcurrentFetches + 2)
-	want := make(map[string]rss.CacheValidators, len(feeds))
-	for i, feed := range feeds {
-		if i == 1 {
-			continue // A feed with no previous validators still gets fetched.
-		}
-		validators := rss.CacheValidators{
-			ETag:         fmt.Sprintf(`"tag-%d"`, i),
-			LastModified: time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC).Format(http.TimeFormat),
-		}
+	due := feeds[1:]
+	want := make(map[string]rss.CacheValidators, len(due))
+	for i, feed := range feeds[:len(feeds)-1] {
 		status := feedStatusFor(fg, feed.Name)
-		status.ETag, status.LastModified = validators.ETag, validators.LastModified
-		want[feed.URL] = validators
+		status.ETag, status.LastModified = fmt.Sprintf(`"tag-%d"`, i), fmt.Sprintf("modified-%d", i)
+		want[feed.URL] = rss.CacheValidators{ETag: status.ETag, LastModified: status.LastModified}
 	}
+	delete(want, feeds[0].URL)
+	want[feeds[len(feeds)-1].URL] = rss.CacheValidators{}
 
-	// The first spec feed is not due. Fetch positions therefore differ from
-	// status positions, including when the window is replenished.
-	active := feeds[1:]
-	f := newGatedFetcher(active)
+	f := newGatedFetcher(due)
 	for _, gate := range f.gates {
 		close(gate)
 	}
-	for range fetchInOrder(t.Context(), f, fg, active) {
+	for range fetchInOrder(t.Context(), f, fg, due) {
 	}
-	if got := len(f.cache); got != len(active) {
-		t.Fatalf("fetched %d distinct feeds, want %d", got, len(active))
-	}
-	for _, feed := range active {
-		if got, ok := f.cache[feed.URL]; !ok || got != want[feed.URL] {
-			t.Errorf("validators for %q = %+v (fetched: %v), want %+v", feed.URL, got, ok, want[feed.URL])
-		}
+	if !maps.Equal(f.cache, want) {
+		t.Errorf("validators by URL = %+v, want %+v", f.cache, want)
 	}
 }
 
