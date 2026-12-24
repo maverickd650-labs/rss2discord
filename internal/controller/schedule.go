@@ -69,12 +69,14 @@ func (p *feedPlan) advance(elapsed time.Duration) {
 
 // wakeForWaits bounds nextDue by the waits that the servers of the feeds just
 // fetched asked for (Retry-After), as of now. The plan was made before those
-// fetches, so it doesn't know of them.
-func (p *feedPlan) wakeForWaits(feedGroup *v1beta1.FeedGroup, now time.Time) {
+// fetches, so it doesn't know of them. A wait still running when the pass began
+// is one it recorded, since a feed in backoff isn't fetched; one that has ended
+// since makes its feed due at once.
+func (p *feedPlan) wakeForWaits(feedGroup *v1beta1.FeedGroup, began, now time.Time) {
 	for _, feed := range p.active {
 		fs := feedStatusFor(feedGroup, feed.Name)
-		if retryStateOf(fs).active(now) && runOf(fs).serverRequested() {
-			p.boundNextDue(fs.BackoffUntil.Sub(now))
+		if retryStateOf(fs).active(began) && runOf(fs).serverRequested() {
+			p.boundNextDue(max(fs.BackoffUntil.Sub(now), 1)) // zero would mean no wake time
 		}
 	}
 }

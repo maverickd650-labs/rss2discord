@@ -126,6 +126,28 @@ func TestReconcilePass_WakeTimeAllowsForThePass(t *testing.T) {
 	})
 }
 
+// A wait that ends while the pass is still busy with another feed makes its feed
+// due at once, not at the next poll.
+func TestReconcilePass_FeedRetryAfterEndingMidPassWakesAtOnce(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		fg := passGroup(t, "fg-wait-ends-mid-pass")
+		fg.Spec.Interval, fg.Spec.RetryInterval = "1h", "10s"
+		// feed-a is refused at once; feed-b takes a minute.
+		fetcher := delayedFetcher{cannedFetcher{
+			passFeedA: {err: &rss.HTTPStatusError{StatusCode: http.StatusServiceUnavailable, RetryAfter: 10 * time.Second}},
+			passFeedB: {result: rss.FetchResult{NotModified: true}},
+		}, map[string]time.Duration{passFeedB: time.Minute}}
+		p := testPass(fg, fetcher, &fakeSender{})
+		p.now = time.Now()
+
+		verdict, plan := reconcilePass(t.Context(), p)
+
+		if got := plan.requeue(p.cadence, verdict.retry, verdict.retryAfter).wait(); got != minParsedInterval {
+			t.Fatalf("next reconcile in %v, want the %v floor", got, minParsedInterval)
+		}
+	})
+}
+
 // abandonedFetcher answers feed-a with an entry, and feed-b with a Retry-After
 // only once the pass has been cut short, so that it is never yielded.
 type abandonedFetcher struct{ waiting fakeFetcher }
