@@ -324,20 +324,26 @@ type gatedFetcher struct {
 
 	mu       sync.Mutex
 	started  []string
+	cache    map[string]rss.CacheValidators
 	inFlight int
 }
 
 func newGatedFetcher(feeds []v1beta1.FeedSpec) *gatedFetcher {
-	f := &gatedFetcher{gates: map[string]chan struct{}{}, errFor: map[string]error{}}
+	f := &gatedFetcher{
+		gates:  make(map[string]chan struct{}, len(feeds)),
+		errFor: make(map[string]error),
+		cache:  make(map[string]rss.CacheValidators, len(feeds)),
+	}
 	for _, feed := range feeds {
 		f.gates[feed.URL] = make(chan struct{})
 	}
 	return f
 }
 
-func (f *gatedFetcher) FetchEntries(ctx context.Context, url string, _ rss.CacheValidators) (rss.FetchResult, error) {
+func (f *gatedFetcher) FetchEntries(ctx context.Context, url string, validators rss.CacheValidators) (rss.FetchResult, error) {
 	f.mu.Lock()
 	f.started = append(f.started, url)
+	f.cache[url] = validators
 	f.inFlight++
 	f.mu.Unlock()
 	defer func() {
@@ -426,6 +432,41 @@ func TestFetchInOrder_BoundsFeedsNotYetHandled(t *testing.T) {
 			t.Fatalf("handled %d feeds, want %d", handled, n)
 		}
 	})
+}
+
+func TestFetchInOrder_PassesValidatorsByFeedNameAcrossWindows(t *testing.T) {
+	fg, feeds := fetchGroup(maxConcurrentFetches + 2)
+	want := make(map[string]rss.CacheValidators, len(feeds))
+	for i, feed := range feeds {
+		if i == 1 {
+			continue // A feed with no previous validators still gets fetched.
+		}
+		validators := rss.CacheValidators{
+			ETag:         fmt.Sprintf(`"tag-%d"`, i),
+			LastModified: time.Date(2026, 1, 1, 0, i, 0, 0, time.UTC).Format(http.TimeFormat),
+		}
+		status := feedStatusFor(fg, feed.Name)
+		status.ETag, status.LastModified = validators.ETag, validators.LastModified
+		want[feed.URL] = validators
+	}
+
+	// The first spec feed is not due. Fetch positions therefore differ from
+	// status positions, including when the window is replenished.
+	active := feeds[1:]
+	f := newGatedFetcher(active)
+	for _, gate := range f.gates {
+		close(gate)
+	}
+	for range fetchInOrder(t.Context(), f, fg, active) {
+	}
+	if got := len(f.cache); got != len(active) {
+		t.Fatalf("fetched %d distinct feeds, want %d", got, len(active))
+	}
+	for _, feed := range active {
+		if got, ok := f.cache[feed.URL]; !ok || got != want[feed.URL] {
+			t.Errorf("validators for %q = %+v (fetched: %v), want %+v", feed.URL, got, ok, want[feed.URL])
+		}
+	}
 }
 
 // Leaving the loop early, by break or by panic, cancels the fetches still

@@ -18,6 +18,7 @@ package controller
 
 import (
 	"context"
+	"errors"
 	"slices"
 	"sync"
 	"testing"
@@ -168,26 +169,44 @@ func TestReconcilePass_CheckpointsAfterFeedsThatPosted(t *testing.T) {
 // A checkpoint that fails is not the last word: the record it was to save is
 // still written, and any failure reported, when the pass is settled.
 func TestCheckpoint_FailedWriteIsRetriedBySettlement(t *testing.T) {
-	fg := passGroup(t, "fg-checkpoint-fails")
-	writes, failures := 0, 1
-	r := &FeedGroupReconciler{Client: interceptor.NewClient(fake.NewClientBuilder().Build(), interceptor.Funcs{
-		SubResourceApply: func(context.Context, client.Client, string, runtime.ApplyConfiguration, ...client.SubResourceApplyOption) error {
-			if writes++; writes <= failures {
-				return errInternalServer
-			}
-			return nil
-		},
-	})}
-	gs := r.openGroupSync(fg)
-	pass := testPass(fg, &urlFetcher{result: oneEntryFetch()}, &fakeSender{})
-	pass.checkpoint = gs.checkpoint
+	for _, tc := range []struct {
+		name     string
+		failures int
+		wantErr  error
+	}{
+		{name: "transient failure", failures: 1},
+		{name: "persistent failure", failures: 2, wantErr: errInternalServer},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			fg := passGroup(t, "fg-checkpoint-fails")
+			writes := 0
+			r := &FeedGroupReconciler{Client: interceptor.NewClient(fake.NewClientBuilder().Build(), interceptor.Funcs{
+				SubResourceApply: func(context.Context, client.Client, string, runtime.ApplyConfiguration, ...client.SubResourceApplyOption) error {
+					if writes++; writes <= tc.failures {
+						return errInternalServer
+					}
+					return nil
+				},
+			})}
+			gs := r.openGroupSync(fg)
+			sender := &fakeSender{}
+			pass := testPass(fg, &urlFetcher{result: oneEntryFetch()}, sender)
+			pass.checkpoint = gs.checkpoint
 
-	verdict, plan := reconcilePass(t.Context(), pass)
-	if _, err := gs.settlePass(t.Context(), plan, verdict); err != nil {
-		t.Fatalf("settlePass error: %v", err)
-	}
-	if writes != 2 {
-		t.Fatalf("%d status writes, want the failed checkpoint and the settlement", writes)
+			verdict, plan := reconcilePass(t.Context(), pass)
+			if len(sender.sent) != 2 {
+				t.Errorf("sent %d messages, want both feeds processed despite the failed checkpoint", len(sender.sent))
+			}
+			if writes != 1 {
+				t.Errorf("%d writes before settlement, want 1 checkpoint attempt", writes)
+			}
+			if _, err := gs.settlePass(t.Context(), plan, verdict); !errors.Is(err, tc.wantErr) {
+				t.Errorf("settlePass error = %v, want %v", err, tc.wantErr)
+			}
+			if writes != 2 {
+				t.Errorf("%d total status writes, want the failed checkpoint and the settlement", writes)
+			}
+		})
 	}
 }
 

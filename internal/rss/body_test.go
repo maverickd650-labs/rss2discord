@@ -2,7 +2,6 @@ package rss
 
 import (
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -11,12 +10,14 @@ import (
 	"testing/iotest"
 )
 
-const smallFeed = `<rss><channel><title>F</title><item><guid>1</guid><title>T</title></item></channel></rss>`
+const (
+	xmlContentType = "text/xml"
+	smallFeed      = `<rss><channel><title>F</title><item><guid>1</guid><title>T</title></item></channel></rss>`
+)
 
 // What went wrong with the response takes precedence over what the parser made
 // of it: with streaming, the parser meets a bad body first, or finishes a
-// complete document ahead of the fault. The errors are compared by their exact
-// text, which a *ParseError wrapping them would prefix.
+// complete document ahead of the fault.
 func TestParseBody_ReportsTransferFailuresOverParseResults(t *testing.T) {
 	cut := errors.New("connection reset")
 	tooLarge := &ResponseTooLargeError{Limit: maxFeedResponseBytes}
@@ -31,16 +32,24 @@ func TestParseBody_ReportsTransferFailuresOverParseResults(t *testing.T) {
 		{name: "cut off inside the document", body: smallFeed[:40], fault: cut, want: cut},
 		{name: "cut off after the document", body: smallFeed, fault: cut, want: cut},
 		{name: "over the cap inside a feed", body: `<rss><channel><title>` + padding, fault: io.EOF, want: tooLarge},
-		{name: "over the cap after a feed", body: smallFeed + padding, fault: io.EOF, want: tooLarge},
+		{name: "over the cap after a feed", body: smallFeed + padding[:maxFeedResponseBytes-len(smallFeed)+1], fault: io.EOF, want: tooLarge},
 		{name: "over the cap after broken XML", body: `<rss></nope>` + padding, fault: io.EOF, want: tooLarge},
 	}
 	for _, tc := range cases {
-		for _, contentType := range []string{"text/xml", latin1Type} {
+		for _, contentType := range []string{xmlContentType, latin1Type} {
 			t.Run(tc.name+"/"+contentType, func(t *testing.T) {
 				body := io.MultiReader(strings.NewReader(tc.body), iotest.ErrReader(tc.fault))
-				entries, _, err := parseBody(body, contentType)
-				assertField(t, "error", fmt.Sprint(err), tc.want.Error())
+				entries, title, err := parseBody(body, contentType)
+				if tc.want == tooLarge {
+					got, ok := err.(*ResponseTooLargeError)
+					if !ok || got.Limit != tooLarge.Limit {
+						t.Fatalf("error = %T %v, want size error with limit %d", err, err, tooLarge.Limit)
+					}
+				} else if err != tc.want {
+					t.Fatalf("error = %T %v, want original transfer error %v", err, err, tc.want)
+				}
 				assertField(t, "entry count", len(entries), 0)
+				assertField(t, "title", title, "")
 			})
 		}
 	}
@@ -48,12 +57,34 @@ func TestParseBody_ReportsTransferFailuresOverParseResults(t *testing.T) {
 
 func TestParseBody_AcceptsABodyExactlyAtTheCap(t *testing.T) {
 	body := smallFeed + strings.Repeat(" ", maxFeedResponseBytes-len(smallFeed))
-	entries, title, err := parseBody(strings.NewReader(body), "text/xml")
+	entries, title, err := parseBody(strings.NewReader(body), xmlContentType)
 	if err != nil {
 		t.Fatal(err)
 	}
 	assertField(t, "entry count", len(entries), 1)
 	assertField(t, "title", title, "F")
+}
+
+// Finding the root reads ahead. Replay must preserve the prolog and all
+// prefetched bytes, including the XML declaration when it selects the charset.
+func TestParseBody_FragmentedXML(t *testing.T) {
+	const prolog = `<?xml version="1.0" encoding="iso-8859-1"?><!-- feed metadata -->`
+	for _, tc := range []struct {
+		name string
+		doc  string
+	}{
+		{"RSS", `<rss><channel><title>F</title><item><title>` + latin1Title + `</title></item></channel></rss>`},
+		{"Atom", `<feed xmlns="` + atomNamespace + `"><title>F</title><entry><title>` + latin1Title + `</title></entry></feed>`},
+		{"Atom without namespace", `<feed><title>F</title><entry><title>` + latin1Title + `</title></entry></feed>`},
+		{"RDF", `<rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="` + rss10Namespace + `"><channel><title>F</title></channel><item><title>` + latin1Title + `</title></item></rdf:RDF>`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := iotest.OneByteReader(strings.NewReader(prolog + tc.doc))
+			entries, title, err := parseBody(body, xmlContentType)
+			requireOneTitle(t, entries, err)
+			assertField(t, "feed title", title, "F")
+		})
+	}
 }
 
 // The parser stops at the root element's end tag, but the rest of the body is
