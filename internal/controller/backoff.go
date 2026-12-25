@@ -34,8 +34,7 @@ import (
 // price for a feed that recovers on its own without a spec edit.
 const maxPermanentBackoff = 6 * time.Hour
 
-// retryState is the phase-independent view of a feed's retry count, permanent
-// backoff and rejection count. It is the one place that reads, writes or clears
+// retryState is the phase-independent view of a feed's retry count, backoff and rejection count. It is the one place that reads, writes or clears
 // FeedStatus.RetryCount, BackoffUntil and Rejection and performs the retry-limit
 // and backoff calculations. It is a view over the status, not a copy, so changes
 // land directly on FeedStatus. Its operations never inspect Reachable.
@@ -133,7 +132,8 @@ func (r retryRun) fetchSucceeded() {
 // when the captured phase is the other one. A fetch failure ends a delivery
 // run; a delivery failure never ends a fetch run. Apart from ending the other
 // phase's run (which clears that run's backoff), it does not set BackoffUntil;
-// permanent failures follow it with extend.
+// permanent failures follow it with extend, and a feed's Retry-After with
+// deferFor.
 func (r retryRun) fail(failure failurePhase) {
 	switch failure {
 	case failureFetch:
@@ -187,6 +187,18 @@ func (r retryState) extend(base time.Duration, now time.Time) (firstCapped bool)
 	return firstCapped
 }
 
+// deferFor sets BackoffUntil to now plus wait, the time a feed's server asked to
+// be left alone (its Retry-After). It is rounded up to a whole second, the
+// precision a stored time keeps, so the feed is never fetched early.
+func (r retryState) deferFor(wait time.Duration, now time.Time) {
+	until := now.Add(wait)
+	if whole := until.Truncate(time.Second); whole.Before(until) {
+		until = whole.Add(time.Second)
+	}
+	t := metav1.NewTime(until)
+	r.fs.BackoffUntil = &t
+}
+
 // rejected counts one rejection by Discord of the entry recorded under keys
 // (deliveryLedger.keys) and returns how many that entry has had. One shared key
 // is enough to be the same entry: which keys an entry has changes as entries
@@ -218,6 +230,22 @@ func (r retryState) clear() {
 // fetchSucceeded, so a later Reachable update cannot reclassify the backoff.
 func (r retryRun) sendCaused() bool {
 	return r.set() && r.phase != phaseFetch
+}
+
+// serverRequested reports whether the backoff is a wait the feed's server asked
+// for (deferFor) rather than a permanent failure's (extend). The Reachable
+// reason tells them apart: Retry-After is only read on a 429 or 503, and neither
+// class is permanent. It is meaningful only while the backoff is active, since
+// a later failure replaces the reason but may leave an expired backoff behind.
+func (r retryRun) serverRequested() bool {
+	if !r.set() || r.phase != phaseFetch {
+		return false
+	}
+	switch apimeta.FindStatusCondition(r.fs.Conditions, v1beta1.FeedConditionTypeReachable).Reason {
+	case classRateLimited.conditionReason, classServerError.conditionReason:
+		return true
+	}
+	return false
 }
 
 // nextBackoffUntil returns the *metav1.Time for a feed's next permanent

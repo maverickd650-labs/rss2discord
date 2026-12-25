@@ -170,8 +170,9 @@ type groupPass struct {
 // resolved: plan which feeds are due (planFeeds), fetch them concurrently
 // (fetchAsCompleted), and fold each through processFeed as its fetch finishes,
 // whatever its place in the spec. It does no Kubernetes I/O itself, so tests
-// drive it with fakes of the ports. The returned plan carries the wake time of feeds skipped as not yet due, and the
-// verdict is the fold of the feeds' verdicts.
+// drive it with fakes of the ports. The returned plan carries, as of the end of
+// the pass, the wake time of feeds skipped as not yet due and of feeds whose
+// server asked for a wait; the verdict is the fold of the feeds' verdicts.
 //
 // After each feed that posted to Discord, the pass is checkpointed before the
 // next feed is waited for, or the fetches left running are after a rate limit. The other fetches can take a while and can exhaust the
@@ -179,18 +180,30 @@ type groupPass struct {
 // what it had posted and post it again after restarting. The last feed handled
 // needs none, since the caller settles the group straight after.
 func reconcilePass(ctx context.Context, p groupPass) (attemptVerdict, feedPlan) {
+	began := time.Now()
 	plan := planFeeds(p.group, p.cadence, p.now, p.force)
 	remaining := len(plan.active)
 
 	var verdict attemptVerdict
-	for feed, fetched := range fetchAsCompleted(ctx, p.fetcher, p.group, plan.active) {
-		// The run is built per feed so that nothing keeps a handled feed's
-		// entries alive while the next one is waited for.
-		sender := &postRecorder{MessageSender: p.sender}
+	// The run is built per feed so that nothing keeps a handled feed's entries
+	// alive while the next one is waited for.
+	process := func(feed v1beta1.FeedSpec, fetched fetchOutcome, sender MessageSender) {
 		verdict = verdict.fold(processFeed(ctx, feedRun{
 			group: p.group, feed: feed, fetched: fetched,
 			sender: sender, cadence: p.cadence, recorder: p.recorder, now: p.now,
 		}))
+	}
+	// A pass cut short by a rate limit handles no more feeds, but still records
+	// the ones already answered with a wait (Retry-After): the next pass would
+	// otherwise fetch them again before it is over.
+	abandoned := func(feed v1beta1.FeedSpec, fetched fetchOutcome) {
+		if requestedWait(fetched.err) > 0 {
+			process(feed, fetched, p.sender)
+		}
+	}
+	for feed, fetched := range fetchAsCompleted(ctx, p.fetcher, p.group, plan.active, abandoned) {
+		sender := &postRecorder{MessageSender: p.sender}
+		process(feed, fetched, sender)
 		remaining--
 		if sender.posted && remaining > 0 {
 			p.saveProgress(ctx)
@@ -203,6 +216,8 @@ func reconcilePass(ctx context.Context, p groupPass) (attemptVerdict, feedPlan) 
 			break
 		}
 	}
+	plan.advance(time.Since(began))
+	plan.wakeForWaits(p.group, began, time.Now())
 	return verdict, plan
 }
 
@@ -401,47 +416,70 @@ type fetchOutcome struct {
 // fetch timeout, one after the other.
 //
 // If the caller stops early or panics, the fetches still running are cancelled,
-// and waited for, before fetchAsCompleted returns.
+// and waited for, before fetchAsCompleted returns. After an early stop, abandoned
+// is then called, on the caller's goroutine, with each outcome that was not
+// yielded, the cancelled fetches' errors included.
 //
 // The FeedGroup's status is only read here (each feed's cache validators), and
 // only on the caller's goroutine, never from the fetches. The caller may
 // therefore write it while handling a feed.
-func fetchAsCompleted(ctx context.Context, f FeedFetcher, feedGroup *v1beta1.FeedGroup, feeds []v1beta1.FeedSpec) iter.Seq2[v1beta1.FeedSpec, fetchOutcome] {
+func fetchAsCompleted(ctx context.Context, f FeedFetcher, feedGroup *v1beta1.FeedGroup, feeds []v1beta1.FeedSpec, abandoned func(v1beta1.FeedSpec, fetchOutcome)) iter.Seq2[v1beta1.FeedSpec, fetchOutcome] {
 	return func(yield func(v1beta1.FeedSpec, fetchOutcome) bool) {
 		ctx, cancel := context.WithCancel(ctx)
-		var wg sync.WaitGroup
-		defer wg.Wait()
-		defer cancel()
-
-		type completed struct {
-			feed    v1beta1.FeedSpec
-			outcome fetchOutcome
-		}
 		// Room for every fetch that can be outstanding, so one nobody waits for
 		// any more can still finish.
-		done := make(chan completed, maxConcurrentFetches)
-		start := func(feed v1beta1.FeedSpec) {
-			fs := feedStatusFor(feedGroup, feed.Name)
-			validators := rss.CacheValidators{
-				ETag:         fs.ETag,
-				LastModified: fs.LastModified,
-			}
-			wg.Go(func() {
-				result, err := f.FetchEntries(ctx, feed.URL, validators)
-				done <- completed{feed: feed, outcome: fetchOutcome{result: result, err: err}}
-			})
-		}
+		running := runningFetches{done: make(chan completedFetch, maxConcurrentFetches)}
+		defer running.wg.Wait()
+		defer cancel()
 
 		started := 0
 		for handled := range feeds {
 			for ; started < min(handled+maxConcurrentFetches, len(feeds)); started++ {
-				start(feeds[started])
+				running.start(ctx, f, feedGroup, feeds[started])
 			}
-			next := <-done
+			next := <-running.done
 			if !yield(next.feed, next.outcome) {
+				cancel()
+				running.drain(abandoned)
 				return
 			}
 		}
+	}
+}
+
+// completedFetch is a finished fetch and the feed it was for.
+type completedFetch struct {
+	feed    v1beta1.FeedSpec
+	outcome fetchOutcome
+}
+
+// runningFetches are the fetches fetchAsCompleted has started; each one's
+// outcome goes to done.
+type runningFetches struct {
+	wg   sync.WaitGroup
+	done chan completedFetch
+}
+
+// start fetches feed in the background, with the validators its status holds now.
+func (r *runningFetches) start(ctx context.Context, f FeedFetcher, feedGroup *v1beta1.FeedGroup, feed v1beta1.FeedSpec) {
+	fs := feedStatusFor(feedGroup, feed.Name)
+	validators := rss.CacheValidators{
+		ETag:         fs.ETag,
+		LastModified: fs.LastModified,
+	}
+	r.wg.Go(func() {
+		result, err := f.FetchEntries(ctx, feed.URL, validators)
+		r.done <- completedFetch{feed: feed, outcome: fetchOutcome{result: result, err: err}}
+	})
+}
+
+// drain waits for every started fetch and calls each with the outcomes nobody
+// received. No fetch may be started after it.
+func (r *runningFetches) drain(each func(v1beta1.FeedSpec, fetchOutcome)) {
+	r.wg.Wait()
+	close(r.done)
+	for left := range r.done {
+		each(left.feed, left.outcome)
 	}
 }
 

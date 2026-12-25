@@ -186,6 +186,9 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   capped at `maxPermanentBackoff` (6h) and reports `firstCapped`, true only for the failure
   whose backoff first reaches the cap (the caller fires the `BackoffCapped` Event once);
   `active(now)` is what `planFeeds` skips on (a malformed value is not a backoff);
+  `deferFor` sets the same field to the wait a feed's server asked for (`Retry-After` on a
+  429 or 503, capped at 24h by `internal/rss`); unlike a permanent backoff, that one wakes
+  the group when it ends (`feedPlan.wakeForWaits`, `retryRun.serverRequested`).
   `clear()` ends it and zeroes `RetryCount` so the next backoff starts from the bottom.
   `sendCaused()` is phase-sensitive: it uses the phase captured by `runOf(fs)` and does not
   re-read `Reachable` to decide whether the backoff came from a send failure (so a changed

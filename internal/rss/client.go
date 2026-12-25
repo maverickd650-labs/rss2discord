@@ -36,6 +36,9 @@ type HTTPStatusError struct {
 	StatusCode int
 	Status     string
 	Body       string
+	// RetryAfter is how long the server asked to be left alone (a 429 or 503
+	// with a Retry-After header, capped at maxRetryAfter), or 0 if it didn't.
+	RetryAfter time.Duration
 }
 
 func (e *HTTPStatusError) Error() string {
@@ -168,6 +171,7 @@ func (c *Client) FetchEntries(ctx context.Context, feedURL string, validators Ca
 			StatusCode: resp.StatusCode,
 			Status:     resp.Status,
 			Body:       strings.TrimSpace(string(body)),
+			RetryAfter: retryAfter(resp, time.Now()),
 		}
 	}
 

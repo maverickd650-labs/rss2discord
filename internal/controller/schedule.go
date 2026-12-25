@@ -46,15 +46,47 @@ func jitterDuration(duration time.Duration, enabled bool) time.Duration {
 type feedPlan struct {
 	// active are the feeds to fetch, in spec order.
 	active []v1beta1.FeedSpec
-	// nextDue is how long until the soonest feed skipped as not-yet-due becomes
-	// due; zero when no feed was skipped for that reason.
+	// nextDue is how long until the soonest feed skipped as not-yet-due, or as
+	// waiting out its server's Retry-After, becomes due; zero when no feed was
+	// skipped for those reasons.
 	nextDue time.Duration
+}
+
+// boundNextDue lowers nextDue to until if that is sooner.
+func (p *feedPlan) boundNextDue(until time.Duration) {
+	if p.nextDue == 0 || until < p.nextDue {
+		p.nextDue = until
+	}
+}
+
+// advance accounts for the time a pass took: nextDue was measured when the plan
+// was made, and the requeue is counted from when the pass ends.
+func (p *feedPlan) advance(elapsed time.Duration) {
+	if p.nextDue > 0 {
+		p.nextDue = max(p.nextDue-elapsed, 1) // zero would mean no wake time
+	}
+}
+
+// wakeForWaits bounds nextDue by the waits that the servers of the feeds just
+// fetched asked for (Retry-After), as of now. The plan was made before those
+// fetches, so it doesn't know of them. A wait still running when the pass began
+// is one it recorded, since a feed in backoff isn't fetched; one that has ended
+// since makes its feed due at once.
+func (p *feedPlan) wakeForWaits(feedGroup *v1beta1.FeedGroup, began, now time.Time) {
+	for _, feed := range p.active {
+		fs := feedStatusFor(feedGroup, feed.Name)
+		if retryStateOf(fs).active(began) && runOf(fs).serverRequested() {
+			p.boundNextDue(max(fs.BackoffUntil.Sub(now), 1)) // zero would mean no wake time
+		}
+	}
 }
 
 // planFeeds decides, as of now, which of the group's feeds to fetch. Suspended
 // feeds are skipped. A feed in permanent-failure
 // backoff is skipped next, before the due check: backoff outranks the "failing
 // feeds are always due" rule, and a backed-off feed contributes no wake time.
+// A feed waiting out its server's Retry-After is skipped the same way, but
+// bounds nextDue: its failure is transient, so it is retried once the wait ends.
 // A feed that is not yet due is skipped and bounds nextDue, so the requeue
 // cannot sleep past the moment it becomes due (e.g. after a restart
 // mid-interval). force (a spec change) makes every non-backed-off feed due. The
@@ -69,13 +101,14 @@ func planFeeds(feedGroup *v1beta1.FeedGroup, cad cadence, now time.Time, force b
 		}
 		fs := feedStatusFor(feedGroup, feed.Name)
 		if fs != nil && retryStateOf(fs).active(now) {
+			if runOf(fs).serverRequested() {
+				plan.boundNextDue(fs.BackoffUntil.Sub(now))
+			}
 			continue
 		}
 		if fs != nil && !feedDue(fs, pollInterval, now, force) {
 			if until, ok := checkOf(fs).untilDue(pollInterval, now); ok {
-				if plan.nextDue == 0 || until < plan.nextDue {
-					plan.nextDue = until
-				}
+				plan.boundNextDue(until)
 			}
 			continue
 		}
