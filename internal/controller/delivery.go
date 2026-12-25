@@ -36,10 +36,24 @@ import (
 // feed for days.
 const maxRejectedAttempts = 3
 
-// maxRejectedProbes bounds how many later entries one reconcile posts to find
-// one Discord accepts (entries that fail to render cost no request and don't count), so a feed whose every message is rejected (a bad
+// maxRejectedProbes bounds how many later entries the first probing reconcile
+// posts to find one Discord accepts (entries that fail to render cost no
+// request and don't count), so a feed whose every message is rejected (a bad
 // avatarURL, say) costs a handful of requests per backoff, not one per entry.
-const maxRejectedProbes = 5
+// Each later rejection of the same entry raises the bound by as much again, up
+// to maxRejectedProbesCap (see rejectedProbes): with a fixed bound, a run of
+// more rejected entries than that would block the feed for good.
+const (
+	maxRejectedProbes    = 5
+	maxRejectedProbesCap = 50
+)
+
+// rejectedProbes is how many later entries may be rejected in one reconcile
+// that probes past an entry Discord has rejected the given number of times (at
+// least maxRejectedAttempts).
+func rejectedProbes(rejections int32) int {
+	return int(min(maxRejectedProbes*int64(rejections-maxRejectedAttempts+1), maxRejectedProbesCap))
+}
 
 // entryDelivery is the per-entry send loop of one feed's sync: it scans the
 // entries of syncer (see feedSync.entries), sending each not-yet-sent entry
@@ -136,10 +150,14 @@ func isRejected(err error) bool {
 func (d entryDelivery) sendFailed(ctx context.Context, entry rss.Entry, err error, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
 	logf.FromContext(ctx).Error(err, "failed to send Discord message", "url", d.renderer.feed.URL)
 	verdict = d.attempt.record(attemptOutcome{kind: attemptSendFailed}, err)
-	if !isRejected(err) || d.attempt.rejected(d.syncer.keys(entry)) < maxRejectedAttempts {
+	if !isRejected(err) {
 		return verdict, false
 	}
-	probe, skipped := d.sendPast(ctx, undeliverable{entry: entry, err: err}, later)
+	rejections := d.attempt.rejected(d.syncer.keys(entry))
+	if rejections < maxRejectedAttempts {
+		return verdict, false
+	}
+	probe, skipped := d.sendPast(ctx, undeliverable{entry: entry, err: err}, later, rejectedProbes(rejections))
 	if skipped {
 		return attemptVerdict{}, true
 	}
@@ -172,10 +190,10 @@ func isRenderError(err error) bool {
 // on the way that failed to render or was rejected too (see giveUp).
 //
 // If none is accepted nothing is marked and every entry is held: when no later
-// entry is left, maxRejectedProbes sends were rejected, or a send failed for
+// entry is left, maxProbes sends were rejected, or a send failed for
 // any other reason, which says nothing about first. The verdict then carries a
 // rate limit the probe ran into.
-func (d entryDelivery) sendPast(ctx context.Context, first undeliverable, later []rss.Entry) (verdict attemptVerdict, skipped bool) {
+func (d entryDelivery) sendPast(ctx context.Context, first undeliverable, later []rss.Entry, maxProbes int) (verdict attemptVerdict, skipped bool) {
 	passed := []undeliverable{first}
 	for _, entry := range slices.DeleteFunc(slices.Clone(later), func(e rss.Entry) bool { return !d.wanted(e) }) {
 		err := d.probe(ctx, entry)
@@ -185,7 +203,7 @@ func (d entryDelivery) sendPast(ctx context.Context, first undeliverable, later 
 		}
 		verdict = verdict.fold(d.probeFailed(err))
 		passed = append(passed, undeliverable{entry: entry, err: err})
-		if !keepProbing(passed) {
+		if !keepProbing(passed, maxProbes) {
 			break
 		}
 	}
@@ -203,8 +221,8 @@ func (d entryDelivery) probeFailed(err error) attemptVerdict {
 
 // keepProbing reports whether sendPast should try another entry after passed,
 // the entry it started from and the failed probes: the last failure must be the
-// entry's own, and probes left.
-func keepProbing(passed []undeliverable) bool {
+// entry's own, and fewer than maxProbes sends rejected.
+func keepProbing(passed []undeliverable, maxProbes int) bool {
 	last := passed[len(passed)-1].err
 	if isRenderError(last) {
 		return true
@@ -215,7 +233,7 @@ func keepProbing(passed []undeliverable) bool {
 			rejections++
 		}
 	}
-	return isRejected(last) && rejections < maxRejectedProbes
+	return isRejected(last) && rejections < maxProbes
 }
 
 // probe renders and sends entry without recording anything; a failure to render

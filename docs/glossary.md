@@ -53,6 +53,14 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   status can't store (too long, or with a control character the API server rejects) is kept as
   a digest (`clampWatermark`).
 
+**Future-dated entry** (`deliveryLedger.setFutureAside`, `future_entries.go`)
+: An entry dated more than `futureDatedAfter` (24h) past the reconcile, usually a typo. It is
+  delivered like any other but set aside: it never becomes the watermark, where it would hide
+  everything published before its date, and only its `LastSent` keys, which are never pruned
+  while it is set aside, say it was sent. It stays aside once its date has come, as long as
+  `LastSent` has room for the keys of every entry set aside (`keepSentAside`). With more than `maxFutureDated` (10) of them in a
+  fetch, or nothing else in it, the feed is read by date alone.
+
 **Watermark lookup** (`watermarkLookup`, `deliveryLedger.resume`, `ledger.go`)
 : Where a feed's watermark stands against the ledger's fetch, as one value: `watermarkNone` (no
   watermark stored), `watermarkFound` (it stands for the entry at `index`, matched by
@@ -152,8 +160,8 @@ Terms used in `internal/controller` (and `internal/msgtemplate`), with the names
   entries before the watermark and already sent ones, but not filtered-out ones -- which would
   never be delivered, so prove nothing -- nor those the catch-up trim left out), otherwise the scan holds. It also owns
   the rejection policy (`sendFailed`): once Discord has rejected an entry (HTTP 400)
-  `maxRejectedAttempts` times, counted per entry by `retryState.rejected`, `sendPast` posts later entries, at most `maxRejectedProbes`, until
-  one is accepted. Only then is the rejected entry skipped, with any passed on the way that
+  `maxRejectedAttempts` times, counted per entry by `retryState.rejected`, `sendPast` posts later entries until
+  one is accepted, or until `rejectedProbes` of them were rejected (`maxRejectedProbes` at first, more after each further rejection). Only then is the rejected entry skipped, with any passed on the way that
   failed too; otherwise everything is held. It is the only caller of
   `groupMetrics.overflow`. Its result is an attempt verdict.
 

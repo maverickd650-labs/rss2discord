@@ -261,12 +261,15 @@ func (s *feedSync) begin() {
 	// before any catch-up trim below, so an entry's stripped identity is only
 	// unique if it is across the feed.
 	s.ledger = newDeliveryLedger(s.fs, entries)
+	s.ledger.setFutureAside(s.handledAt())
+	undelivered := s.ledger.undelivered()
 	s.plan = planDelivery(deliveryInputs{
-		entries:        entries,
+		entries:        undelivered,
 		watermark:      s.ledger.resume(),
 		catchUpLimit:   s.spec.catchUpLimit,
 		wasInitialized: s.wasInitialized,
 	})
+	s.ledger.passOver(undelivered[:len(undelivered)-len(s.plan.scan)], s.handledAt())
 	if s.plan.skipBacklog {
 		s.skipBacklog(entries)
 	}
@@ -303,10 +306,15 @@ func (s *feedSync) keys(entry rss.Entry) []string {
 // markHandled records entry as delivered (or given up on) at the sync's time
 // and moves the watermark to it.
 func (s *feedSync) markHandled(entry rss.Entry) {
-	// LastSent is persisted at one-second resolution; truncating here keeps
-	// the in-memory status equal to what a later read returns.
-	s.ledger.markHandled(entry, metav1.NewTime(s.spec.now.UTC().Truncate(time.Second)))
+	s.ledger.markHandled(entry, s.handledAt())
 	s.handled++
+}
+
+// handledAt is the sync's time as LastSent records it. LastSent is persisted at
+// one-second resolution; truncating here keeps the in-memory status equal to
+// what a later read returns.
+func (s *feedSync) handledAt() metav1.Time {
+	return metav1.NewTime(s.spec.now.UTC().Truncate(time.Second))
 }
 
 // secureAfterPanic leaves fs safe to write after a panic interrupted apply, so
@@ -383,12 +391,12 @@ func (s *feedSync) close(verdict syncVerdict) {
 		clearFailure(s.fs)
 	case syncPending:
 		s.fs.Initialized = true
-		s.prune()
+		s.ledger.prune()
 	case syncAccountedFor:
 		s.fs.Initialized = true
 		s.persistValidators()
 		clearFailure(s.fs)
-		s.prune()
+		s.ledger.prune()
 	default:
 		panic(fmt.Sprintf("feedSync: closed with invalid verdict %v", verdict))
 	}
@@ -404,8 +412,4 @@ func (s *feedSync) persistValidators() {
 	if s.fetch.LastModified != "" {
 		s.fs.LastModified = storableValidator(s.fetch.LastModified, maxLastModifiedChars)
 	}
-}
-
-func (s *feedSync) prune() {
-	pruneLastSent(s.fs.LastSent, maxLastSentPerFeed)
 }
