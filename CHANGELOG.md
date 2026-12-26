@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.20.1](https://github.com/maverickd650-labs/rss2discord/compare/v0.20.0...v0.20.1) (2026-12-26)
+
+
+### Bug Fixes
+
+* **controller:** never let one feed's values fail the group's status write ([#504](https://github.com/maverickd650-labs/rss2discord/issues/504)) ([d8c5798](https://github.com/maverickd650-labs/rss2discord/commit/d8c5798ebeaef7c049137dd5b5916cfffad123ba))
+* **controller:** stop an entry Discord rejects from blocking its feed ([#503](https://github.com/maverickd650-labs/rss2discord/issues/503)) ([fec5a6e](https://github.com/maverickd650-labs/rss2discord/commit/fec5a6e0618b5779c292289b9f806ae31e213672))
+* **controller:** stop rejected or future-dated entries blocking a feed ([#508](https://github.com/maverickd650-labs/rss2discord/issues/508)) ([2f12a65](https://github.com/maverickd650-labs/rss2discord/commit/2f12a65aaf4d5bf7843cc990edcb169a92acd5d7))
+* **controller:** wait as long as a feed's Retry-After asks ([#507](https://github.com/maverickd650-labs/rss2discord/issues/507)) ([90cea28](https://github.com/maverickd650-labs/rss2discord/commit/90cea2853780ad9734dec24f7c342222b9232264))
+
+
+### Performance Improvements
+
+* hold at most ten feeds in memory per reconcile ([#506](https://github.com/maverickd650-labs/rss2discord/issues/506)) ([30af49c](https://github.com/maverickd650-labs/rss2discord/commit/30af49cc71aaf109830b22322bd87a7b29e1f1e2))
+
+
+### Miscellaneous Chores
+
+* **deps:** Update module github.com/onsi/gomega (v1.47.2 → v1.47.3) ([#510](https://github.com/maverickd650-labs/rss2discord/issues/510)) ([92d2963](https://github.com/maverickd650-labs/rss2discord/commit/92d2963a922f863959df966f66635eeac68bbbfe))
+* **github-release:** Update release github:go-gremlins/gremlins (0.10.1 → v0.10.2) ([#509](https://github.com/maverickd650-labs/rss2discord/issues/509)) ([9c5a025](https://github.com/maverickd650-labs/rss2discord/commit/9c5a0258a91612b5804f092788bd345f1156d7fe))
+
 ## [0.20.0](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.2...v0.20.0) (2026-12-23)
 
 
