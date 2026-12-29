@@ -61,6 +61,29 @@ selection is unaffected.
 {{- end }}
 
 {{/*
+Manager image reference. A repository that already carries a digest
+("repo@sha256:...") is used as is; otherwise it is repository:tag, with the tag
+defaulting to the chart's appVersion. A released chart is stamped at packaging
+time (mise run helm-package) with the digest-pinned reference of the image built
+for that release, in the rss2discord.maverickd650.dev/image annotation, and that
+reference is used when it is for the very repository:tag selected. So any other
+repository or tag is never paired with a digest that isn't its own. The digest
+is not a value, because `helm upgrade --reuse-values` would then keep the old
+release's digest.
+*/}}
+{{- define "rss2discord-operator.managerImage" -}}
+{{- $image := .Values.manager.image.repository | default "controller" }}
+{{- if not (contains "@" $image) }}
+{{- $image = printf "%s:%s" $image (.Values.manager.image.tag | default .Chart.AppVersion | toString) }}
+{{- $released := index (.Chart.Annotations | default dict) "rss2discord.maverickd650.dev/image" | default "" }}
+{{- if hasPrefix (printf "%s@" $image) $released }}
+{{- $image = $released }}
+{{- end }}
+{{- end }}
+{{- $image }}
+{{- end }}
+
+{{/*
 ServiceAccount name to use.
 When enabled, use the controller-manager workload name.
 When disabled, use serviceAccount.name if set (use "default" to pick the namespace

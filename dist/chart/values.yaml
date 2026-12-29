@@ -17,7 +17,10 @@ manager:
 
   image:
     repository: ghcr.io/maverickd650-labs/rss2discord
-    ## Image tag (defaults to Chart.appVersion if not set)
+    ## Image tag (defaults to Chart.appVersion if not set). A released chart
+    ## pins its own image by digest as well; setting another repository or tag
+    ## turns that off. To pin one of those, append the digest to `repository`
+    ## ("registry/repo@sha256:...") and leave `tag` unset.
     ##
     # tag: ""
     pullPolicy: IfNotPresent

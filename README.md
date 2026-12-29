@@ -305,7 +305,7 @@ Located in `dist/chart/`. Key values in `dist/chart/values.yaml`:
 manager:
   image:
     repository: ghcr.io/maverickd650-labs/rss2discord
-    # tag: ""   # defaults to the chart's appVersion
+    # tag: ""   # defaults to the chart's appVersion (charts released after 0.20.0 also pin the digest)
   # maxConcurrentReconciles: 1   # --max-concurrent-feedgroup-reconciles
   # otlpEndpoint: ""             # --otlp-endpoint (tracing off when empty)
   # logLevel: ""                 # --zap-log-level: debug, info, error or an integer
@@ -317,6 +317,8 @@ manager:
       cpu: 10m
       memory: 64Mi
 ```
+
+Each chart released after 0.20.0 (`oci://ghcr.io/maverickd650-labs/charts/rss2discord-operator`) deploys its image pinned by digest, as `repository:version@sha256:...`. The digest exists only once the release is built, so `./dist/chart` in a checkout deploys by tag. Setting another `manager.image.repository` or `tag` also deploys by tag; to pin your own image, put the digest in the repository (`repository: registry/repo@sha256:...`).
 
 One reconcile holds the entries of at most 10 feeds at once, each parsed from a response of up to 10MB, so scale `resources.limits.memory` with `maxConcurrentReconciles` and the size of your feeds (`GOMEMLIMIT` follows the limit). Responses over 10MB are rejected, and only the first 1000 entries of a feed (the newest, since feeds list newest-first) are read.
 
