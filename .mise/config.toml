@@ -310,6 +310,33 @@ helm upgrade --install "${HELM_RELEASE:-rss2discord-operator}" "${HELM_CHART_DIR
   --wait --timeout 5m ${HELM_EXTRA_ARGS:-}
 '''
 
+[tasks.helm-package]
+description = "Package dist/chart into .dist-chart/ with its image pinned to a digest. Requires VERSION, IMAGE (no tag) and DIGEST (sha256:...)"
+run = '''
+set -eu
+ref="${IMAGE:?}:${VERSION:?}@${DIGEST:?}"
+if ! printf '%s' "$DIGEST" | grep -qxE 'sha256:[0-9a-f]{64}'; then
+  echo "DIGEST is not a sha256 digest: $DIGEST" >&2
+  exit 1
+fi
+
+# Stamp a copy, so the checkout stays clean. templates/_helpers.tpl
+# (rss2discord-operator.managerImage) reads the annotation.
+work="$(mktemp -d)"
+trap 'rm -rf "$work"' EXIT
+cp -R dist/chart "$work/chart"
+sed "s|^annotations:\$|&\n  rss2discord.maverickd650.dev/image: \"$ref\"|" dist/chart/Chart.yaml > "$work/chart/Chart.yaml"
+helm package "$work/chart" --version "$VERSION" --app-version "$VERSION" --destination .dist-chart
+
+# Fail rather than publish a chart that isn't pinned.
+helm template rel ".dist-chart/rss2discord-operator-$VERSION.tgz" -s templates/manager/manager.yaml > "$work/manager.yaml"
+if ! grep -qF "image: \"$ref\"" "$work/manager.yaml"; then
+  echo "the packaged chart does not deploy $ref:" >&2
+  grep -F "image: " "$work/manager.yaml" >&2 || true
+  exit 1
+fi
+'''
+
 [tasks.helm-uninstall]
 description = "Uninstall the Helm release from the K8s cluster"
 run = 'helm uninstall "${HELM_RELEASE:-rss2discord-operator}" --namespace "${HELM_NAMESPACE:-rss2discord-operator-system}"'

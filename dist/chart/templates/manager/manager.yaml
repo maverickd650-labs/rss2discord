@@ -113,7 +113,7 @@ spec:
             resourceFieldRef:
               containerName: manager
               resource: limits.memory
-        image: "{{ .Values.manager.image.repository | default "controller" }}{{- if not (contains "@" (.Values.manager.image.repository | default "controller")) }}:{{ .Values.manager.image.tag | default .Chart.AppVersion }}{{- end }}"
+        image: "{{ include "rss2discord-operator.managerImage" . }}"
         {{- with .Values.manager.image.pullPolicy }}
         imagePullPolicy: {{ . }}
         {{- end }}

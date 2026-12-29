@@ -320,6 +320,57 @@ func TestChartServiceAccountNameFallback(t *testing.T) {
 	}
 }
 
+// TestReleasedChartPinsItsImageDigest packages the chart as the release
+// workflow does (mise run helm-package) and checks which image it deploys: the
+// release's own by digest, and never that digest on another repository or tag.
+func TestReleasedChartPinsItsImageDigest(t *testing.T) {
+	if _, err := exec.LookPath("mise"); err != nil {
+		t.Fatalf("mise not found on PATH -- this test runs a mise task: %v", err)
+	}
+	const (
+		repo    = "ghcr.io/maverickd650-labs/rss2discord"
+		version = "0.0.0-pintest"
+	)
+	digest := "sha256:" + strings.Repeat("ab", 32)
+	root := filepath.Join("..", "..")
+	archive := filepath.Join(root, ".dist-chart", "rss2discord-operator-"+version+".tgz")
+	t.Cleanup(func() { _ = os.Remove(archive) })
+	pkg := exec.Command("mise", "run", "helm-package")
+	pkg.Dir = root
+	pkg.Env = append(os.Environ(), "VERSION="+version, "IMAGE="+repo, "DIGEST="+digest)
+	if out, err := pkg.CombinedOutput(); err != nil {
+		t.Fatalf("mise run helm-package failed: %v\n%s", err, out)
+	}
+
+	ownDigest := "registry.example/fork@sha256:" + strings.Repeat("cd", 32)
+	for _, tc := range []struct {
+		name, repository, tag, want string
+	}{
+		{name: "defaults", want: repo + ":" + version + "@" + digest},
+		{name: "the release's own tag", tag: version, want: repo + ":" + version + "@" + digest},
+		{name: "another tag", tag: "0.0.0", want: repo + ":0.0.0"},
+		{name: "another repository", repository: "registry.example/fork", want: "registry.example/fork:" + version},
+		{name: "a repository with its own digest", repository: ownDigest, want: ownDigest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			args := []string{"template", chartReleaseName, archive, "-s", managerTemplate}
+			if tc.repository != "" {
+				args = append(args, "--set", "manager.image.repository="+tc.repository)
+			}
+			if tc.tag != "" {
+				args = append(args, "--set", "manager.image.tag="+tc.tag)
+			}
+			out, err := exec.Command("helm", args...).CombinedOutput()
+			if err != nil {
+				t.Fatalf("helm template failed: %v\n%s", err, out)
+			}
+			if !strings.Contains(string(out), "image: \""+tc.want+"\"\n") {
+				t.Errorf("want image %q, got:\n%s", tc.want, out)
+			}
+		})
+	}
+}
+
 func TestChartManagerOptionalFlags(t *testing.T) {
 	flags := []string{"--max-concurrent-feedgroup-reconciles=", "--otlp-endpoint=", "--zap-log-level="}
 	for _, tc := range []struct {

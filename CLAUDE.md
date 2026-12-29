@@ -27,6 +27,7 @@ codegen, envtest assets, and the custom lint binary).
 - `mise run manifests` — regenerate CRDs + RBAC from `+kubebuilder` markers.
 - `mise run generate` — regenerate `zz_generated.deepcopy.go` and the server-side-apply types in `api/v1beta1/applyconfiguration/`.
 - `mise run helm-chart-refresh` — regenerate `dist/chart/` from `config/` (kubebuilder's `helm/v2-alpha` plugin), preserving this chart's hand-tuned templates. Run after CRD/RBAC/manager changes; see AGENTS.md for what it preserves and why.
+- `mise run helm-package` — package `dist/chart/` as the release does, with the image pinned to `DIGEST` (stamped as a `Chart.yaml` annotation that `_helpers.tpl`'s `managerImage` reads; the checkout's chart has none and deploys by tag).
 
 Run a single test (after `mise run manifests generate` so codegen is current):
 ```bash

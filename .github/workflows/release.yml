@@ -131,11 +131,9 @@ jobs:
             --username "${ACTOR}" --password-stdin
 
       - name: Package Helm chart
-        run: |
-          helm package dist/chart \
-            --version "${VERSION}" \
-            --app-version "${VERSION}" \
-            --destination ./.dist-chart
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: mise run helm-package # pins the chart's image to DIGEST
 
       - name: Push Helm chart as OCI artifact
         id: chart_push
