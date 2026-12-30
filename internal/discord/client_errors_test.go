@@ -2,6 +2,7 @@ package discord
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -103,17 +104,17 @@ func TestSendMessage_RedactsEchoOutsideBody(t *testing.T) {
 	}{
 		{"reason phrase", &http.Response{StatusCode: 404, Status: "404 /webhooks/1/" + token, Body: http.NoBody}, nil, "returned 404 Not Found"},
 		{"unknown code", &http.Response{StatusCode: 599, Status: "599 " + token, Body: http.NoBody}, nil, "returned 599"},
-		{"malformed response", nil, cause, `malformed HTTP response "/api/webhooks/1/[redacted]"`},
+		{"malformed response", nil, cause, `request failed: malformed HTTP response "/api/webhooks/1/[redacted]"`},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return tc.resp, tc.err })}
 			c := NewClient("https://discord.com/api/webhooks/1/"+token, WithHTTPClient(httpClient))
 			err := c.SendMessageText(t.Context(), "hi")
-			if err == nil || !strings.HasSuffix(err.Error(), tc.want) || strings.Contains(err.Error(), token) {
-				t.Fatalf("got %v, want it to end in %q without the token", err, tc.want)
+			if got := fmt.Sprint(err); got != "discord webhook "+tc.want {
+				t.Fatalf("got %q, want %q", got, "discord webhook "+tc.want)
 			}
-			if tc.err != nil && !errors.Is(err, tc.err) {
-				t.Fatalf("got %v, want its cause to stay reachable", err)
+			if reachable := errors.Is(err, cause); reachable != (tc.err != nil) {
+				t.Fatalf("errors.Is(%v, cause) = %v", err, reachable)
 			}
 		})
 	}
