@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"errors"
 	"io"
 	"net/http"
 	"strings"
@@ -89,6 +90,35 @@ func TestSendMessage_RedactsEchoedWebhookURL(t *testing.T) {
 	}
 }
 
+// TestSendMessage_RedactsEchoOutsideBody pins that neither a custom reason
+// phrase nor a malformed response, which net/http quotes, leaks the token.
+func TestSendMessage_RedactsEchoOutsideBody(t *testing.T) {
+	const token = "SECRET-TOKEN"
+	cause := errors.New(`malformed HTTP response "/api/webhooks/1/` + token + `"`)
+	for _, tc := range []struct {
+		name string
+		resp *http.Response
+		err  error
+		want string
+	}{
+		{"reason phrase", &http.Response{StatusCode: 404, Status: "404 /webhooks/1/" + token, Body: http.NoBody}, nil, "returned 404 Not Found"},
+		{"unknown code", &http.Response{StatusCode: 599, Status: "599 " + token, Body: http.NoBody}, nil, "returned 599"},
+		{"malformed response", nil, cause, `malformed HTTP response "/api/webhooks/1/[redacted]"`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) { return tc.resp, tc.err })}
+			c := NewClient("https://discord.com/api/webhooks/1/"+token, WithHTTPClient(httpClient))
+			err := c.SendMessageText(t.Context(), "hi")
+			if err == nil || !strings.HasSuffix(err.Error(), tc.want) || strings.Contains(err.Error(), token) {
+				t.Fatalf("got %v, want it to end in %q without the token", err, tc.want)
+			}
+			if tc.err != nil && !errors.Is(err, tc.err) {
+				t.Fatalf("got %v, want its cause to stay reachable", err)
+			}
+		})
+	}
+}
+
 // TestRedactTarget_ShortTokens pins that a token is redacted whatever its
 // length, since a Discord-compatible server may issue short ones.
 func TestRedactTarget_ShortTokens(t *testing.T) {
@@ -100,6 +130,9 @@ func TestRedactTarget_ShortTokens(t *testing.T) {
 		{"https://chat.example.com/webhooks/1/%31234", ": /webhooks/1/%31234 or /webhooks/1/1234", ": /webhooks/1/[redacted] or /webhooks/1/[redacted]"},
 		{"https://chat.example.com/webhooks/1/api/slack", ": no api/slack", ": no [redacted]/slack"},
 		{"https://chat.example.com/hook?key=k9", ": bad key k9", ": bad [redacted] [redacted]"},
+		{"https://chat.example.com/hook?k=k9secret", ": bad key k9secret", ": bad [redacted]ey [redacted]"},
+		{"https://chat.example.com/aa", ": aaa", ": [redacted]"},
+		{"https://chat.example.com" + strings.Repeat("/d", 1000), ": bad", ": ba[redacted]"},
 		{"https://chat.example.com", ": no path", ": no path"},
 	} {
 		if got := redactTarget(tc.detail, tc.target); got != tc.want {

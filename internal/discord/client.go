@@ -10,7 +10,6 @@ import (
 	"math"
 	"net/http"
 	"net/url"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -328,7 +327,8 @@ type preparedRequest struct {
 // FeedGroup.Status, Conditions, and Kubernetes Events, all readable with much
 // weaker RBAC than the Secret itself. It is the single place the rule "no
 // error from prepareRequest or exchange contains the webhook URL" is enforced
-// for wrapped errors; every other error here is built from constant text.
+// for wrapped errors. Text the server chose, which could echo the URL, goes
+// through redactTarget (redact.go); every other error here is constant text.
 func redactURLError(err error) error {
 	if urlErr, ok := errors.AsType[*url.Error](err); ok {
 		return urlErr.Err
@@ -429,7 +429,7 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return fmt.Errorf("discord webhook request failed: %w", redactURLError(err))
+		return fmt.Errorf("discord webhook request failed: %w", redactEcho(redactURLError(err), p.target))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -447,7 +447,7 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return &HTTPStatusError{
 			StatusCode: resp.StatusCode,
-			Status:     resp.Status,
+			Status:     statusText(resp.StatusCode),
 			Detail:     redactTarget(decodeErrorDetail(resp.Body), p.target),
 		}
 	}
@@ -487,43 +487,6 @@ func (c *Client) notePacing(key string, h http.Header) {
 		return
 	}
 	c.rateLimiter.pace(key, d)
-}
-
-// publicTargetPart matches the parts of a webhook URL that are not secret: the
-// fixed words of the path and query, and short numbers (an API version or ID),
-// whose removal would garble unrelated numbers such as error codes.
-var publicTargetPart = regexp.MustCompile(`^(api|webhooks|v?[0-9]{1,9}|slack|github|wait|thread_id|true|false)$`)
-
-// redactTarget removes the secret parts of the webhook URL target from detail,
-// text the server chose: a server or proxy that echoes the request path would
-// otherwise put the token into FeedGroup.Status, Events and logs. Every path
-// segment and query part but the publicTargetPart ones goes, whatever its
-// length, both as sent and unescaped; the token's own position always does.
-func redactTarget(detail, target string) string {
-	parts := strings.FieldsFunc(target, func(r rune) bool { return strings.ContainsRune("/?&=#", r) })
-	plain := unescapeAll(parts)
-	for i := 2; i < len(parts); i++ { // skip the scheme and host
-		isToken := strings.EqualFold(plain[i-2], "webhooks") // webhooks/{id}/{token}
-		if !isToken && publicTargetPart.MatchString(plain[i]) {
-			continue
-		}
-		detail = strings.ReplaceAll(detail, parts[i], "[redacted]")
-		detail = strings.ReplaceAll(detail, plain[i], "[redacted]")
-	}
-	return detail
-}
-
-// unescapeAll percent-decodes each part, as a server's router reads it; one
-// that isn't valid percent-encoding is kept as it is.
-func unescapeAll(parts []string) []string {
-	plain := make([]string, len(parts))
-	for i, part := range parts {
-		plain[i] = part
-		if p, err := url.PathUnescape(part); err == nil {
-			plain[i] = p
-		}
-	}
-	return plain
 }
 
 // decodeErrorDetail extracts Discord's machine-readable error code/message
