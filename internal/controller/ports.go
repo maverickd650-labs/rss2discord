@@ -27,15 +27,17 @@ import (
 
 // NewDiscordClientBuilder returns a builder that shares one HTTP client and
 // one rate limiter across every Discord client it creates. A nil HTTP client
-// selects discord's default HTTP client.
-func NewDiscordClientBuilder(httpClient *http.Client) func(webhookURL string) MessageSender {
+// selects discord's default HTTP client. extraHosts are the webhook hosts the
+// administrator allows besides Discord's own; nil allows none.
+func NewDiscordClientBuilder(httpClient *http.Client, extraHosts discord.ExtraHosts) func(webhookURL string) MessageSender {
 	if httpClient == nil {
 		httpClient = discord.NewHTTPClient()
 	}
 	limiter := discord.NewRateLimiter()
 	return func(webhookURL string) MessageSender {
 		return discord.NewClient(webhookURL,
-			discord.WithHTTPClient(httpClient), discord.WithRateLimiter(limiter))
+			discord.WithHTTPClient(httpClient), discord.WithRateLimiter(limiter),
+			discord.WithExtraHosts(extraHosts))
 	}
 }
 

@@ -163,6 +163,7 @@ func TestChartGolden(t *testing.T) {
 				"manager.maxConcurrentReconciles=4",
 				"manager.otlpEndpoint=otel-collector.observability:4317",
 				"manager.logLevel=debug",
+				"manager.extraWebhookHosts={chat.example.com,lan.example.com:8443}",
 			},
 		},
 		{
@@ -372,7 +373,9 @@ func TestReleasedChartPinsItsImageDigest(t *testing.T) {
 }
 
 func TestChartManagerOptionalFlags(t *testing.T) {
-	flags := []string{"--max-concurrent-feedgroup-reconciles=", "--otlp-endpoint=", "--zap-log-level="}
+	flags := []string{
+		"--max-concurrent-feedgroup-reconciles=", "--otlp-endpoint=", "--zap-log-level=", "--extra-webhook-hosts=",
+	}
 	for _, tc := range []struct {
 		name   string
 		values []string
@@ -381,6 +384,11 @@ func TestChartManagerOptionalFlags(t *testing.T) {
 		{name: "concurrency alone", values: []string{"manager.maxConcurrentReconciles=1"}, want: flags[0] + "1"},
 		{name: "tracing alone", values: []string{"manager.otlpEndpoint=collector:4317"}, want: flags[1] + "collector:4317"},
 		{name: "numeric log verbosity", values: []string{"manager.logLevel=2"}, want: flags[2] + "2"},
+		{
+			name:   "extra webhook hosts",
+			values: []string{"manager.extraWebhookHosts={a.example,b.example:8443}"},
+			want:   flags[3] + "a.example,b.example:8443",
+		},
 		{name: "explicit empty flags", values: []string{"manager.otlpEndpoint=", "manager.logLevel="}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

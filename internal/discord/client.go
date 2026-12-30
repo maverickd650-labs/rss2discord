@@ -22,8 +22,10 @@ const defaultTimeout = 10 * time.Second
 // hosts. The webhook URL is read from a Secret the operator can `get`
 // cluster-wide, so without this guard a misconfigured or malicious secret
 // could redirect message content (and implicitly, an SSRF-style POST) to an
-// arbitrary host. Tests must never widen it: mock servers are addressed as
-// real https://discord.com/... URLs on an in-memory network instead.
+// arbitrary host. The operator's administrator can add the hosts of
+// Discord-compatible servers (ExtraHosts), never a FeedGroup or its Secret.
+// Tests must never widen it: mock servers are addressed as real
+// https://discord.com/... URLs on an in-memory network instead.
 var AllowedWebhookHosts = map[string]bool{
 	"discord.com":    true,
 	"discordapp.com": true,
@@ -33,6 +35,7 @@ type Client struct {
 	webhookURL  string
 	httpClient  *http.Client
 	rateLimiter *RateLimiter
+	extraHosts  ExtraHosts
 }
 
 // A ClientOption customizes a Client built by NewClient.
@@ -50,6 +53,12 @@ func WithHTTPClient(httpClient *http.Client) ClientOption {
 // behavior.
 func WithRateLimiter(limiter *RateLimiter) ClientOption {
 	return func(c *Client) { c.rateLimiter = limiter }
+}
+
+// WithExtraHosts also allows sending to the administrator's extra webhook
+// hosts, over HTTPS. Without it only AllowedWebhookHosts are accepted.
+func WithExtraHosts(hosts ExtraHosts) ClientOption {
+	return func(c *Client) { c.extraHosts = hosts }
 }
 
 // NewClient returns a Client for webhookURL. Surrounding URL whitespace is
@@ -112,7 +121,7 @@ func NewHTTPClientWithTransportWrap(wrap func(http.RoundTripper) http.RoundTripp
 		Timeout:   defaultTimeout,
 		Transport: rt,
 		// SendMessage checks the request URL's host against
-		// AllowedWebhookHosts before sending, but http.Client.Do transparently
+		// the allowed webhook hosts before sending, but http.Client.Do transparently
 		// follows redirects by default, replaying the POST body (message
 		// content) to whatever Location a response names -- unchecked against
 		// that allowlist. Discord's webhook endpoint has no legitimate reason
@@ -327,11 +336,13 @@ func redactURLError(err error) error {
 }
 
 // prepareRequest does all of SendMessage's pure work: validation, Fit, URL
-// parsing, the HTTPS and AllowedWebhookHosts check, the thread query and
+// parsing, the HTTPS and allowed-host check, the thread query and
 // payload marshalling. It touches neither the network nor a rate limiter, so
 // a request it rejects (notably one for a disallowed host) can never reach
-// either. Errors never contain the webhook URL (see redactURLError).
-func prepareRequest(webhookURL string, msg Message) (preparedRequest, error) {
+// either. extra are the administrator's hosts allowed besides
+// AllowedWebhookHosts (nil for none). Errors never contain the webhook URL (see
+// redactURLError).
+func prepareRequest(webhookURL string, msg Message, extra ExtraHosts) (preparedRequest, error) {
 	if strings.TrimSpace(webhookURL) == "" {
 		return preparedRequest{}, fmt.Errorf("discord webhook URL is empty")
 	}
@@ -347,8 +358,10 @@ func prepareRequest(webhookURL string, msg Message) (preparedRequest, error) {
 	if err != nil {
 		return preparedRequest{}, fmt.Errorf("invalid discord webhook URL: %w", redactURLError(err))
 	}
-	if parsedURL.Scheme != "https" || !AllowedWebhookHosts[strings.ToLower(parsedURL.Hostname())] {
-		return preparedRequest{}, fmt.Errorf("discord webhook URL must be an https://discord.com or https://discordapp.com URL")
+	if parsedURL.Scheme != "https" ||
+		(!AllowedWebhookHosts[strings.ToLower(parsedURL.Hostname())] && !extra.allows(parsedURL)) {
+		return preparedRequest{}, fmt.Errorf("discord webhook URL must be an https://discord.com or https://discordapp.com URL, " +
+			"or an https URL on a host the operator allows with --extra-webhook-hosts")
 	}
 
 	if strings.TrimSpace(msg.ThreadID) != "" {
@@ -435,7 +448,7 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 // SendMessage delivers msg to the webhook. Either Content or Embed (or both)
 // must be set.
 func (c *Client) SendMessage(ctx context.Context, msg Message) error {
-	p, err := prepareRequest(c.webhookURL, msg)
+	p, err := prepareRequest(c.webhookURL, msg, c.extraHosts)
 	if err != nil {
 		return err
 	}
@@ -471,23 +484,35 @@ func (c *Client) notePacing(key string, h http.Header) {
 // from an error response body so the surfaced error (and the FeedGroup's
 // LastError/Event) says *why* a send failed -- "invalid webhook token" rather
 // than a bare "400 Bad Request". Discord error bodies look like
-// {"message":"...","code":50027,...}. Returns "" (so the caller's status line
-// stands alone) when the body is empty or not the expected shape.
+// {"message":"...","code":50027,...}; Fluxer's have a string code, such as
+// "UNKNOWN_WEBHOOK". Returns "" (so the caller's status line stands alone) when
+// the body is empty or not the expected shape.
 func decodeErrorDetail(body io.Reader) string {
 	var parsed struct {
 		Message string `json:"message"`
-		Code    int    `json:"code"`
+		Code    any    `json:"code"`
 	}
-	if err := json.NewDecoder(io.LimitReader(body, 4096)).Decode(&parsed); err != nil {
+	dec := json.NewDecoder(io.LimitReader(body, 4096))
+	dec.UseNumber() // keeps a numeric code's digits as sent
+	if err := dec.Decode(&parsed); err != nil {
 		return ""
 	}
-	if parsed.Message == "" && parsed.Code == 0 {
-		return ""
+	var code string
+	switch c := parsed.Code.(type) {
+	case json.Number:
+		if c != "0" {
+			code = c.String()
+		}
+	case string:
+		code = c
 	}
-	if parsed.Code != 0 {
-		return fmt.Sprintf(": %s (code %d)", parsed.Message, parsed.Code)
+	switch {
+	case code != "":
+		return fmt.Sprintf(": %s (code %s)", parsed.Message, code)
+	case parsed.Message != "":
+		return fmt.Sprintf(": %s", parsed.Message)
 	}
-	return fmt.Sprintf(": %s", parsed.Message)
+	return ""
 }
 
 // embedToPayload converts e to the webhook payload, omitting empty media,

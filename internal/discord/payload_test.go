@@ -17,6 +17,11 @@ func TestDecodeErrorDetail(t *testing.T) {
 		{name: "empty object", body: `{}`, want: ""},
 		{name: "message only", body: `{"message":"invalid webhook token"}`, want: ": invalid webhook token"},
 		{name: "code and message", body: `{"message":"Unknown Webhook","code":10015}`, want: ": Unknown Webhook (code 10015)"},
+		{name: "zero code", body: `{"message":"404: Not Found","code":0}`, want: ": 404: Not Found"},
+		{name: "code only", body: `{"code":50027}`, want: ":  (code 50027)"},
+		{name: "string code", body: `{"code":"UNKNOWN_WEBHOOK","message":"Unknown webhook."}`, want: ": Unknown webhook. (code UNKNOWN_WEBHOOK)"},
+		{name: "unexpected code type", body: `{"message":"bad","code":{"a":1}}`, want: ": bad"},
+		{name: "not JSON", body: "<html>", want: ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -83,7 +88,7 @@ func TestEmbedToPayload_AuthorAndFooterRequireText(t *testing.T) {
 // preparedPayload runs msg through prepareRequest and decodes the body.
 func preparedPayload(t *testing.T, msg Message) (map[string]any, string) {
 	t.Helper()
-	p, err := prepareRequest("https://discord.com/api/webhooks/1/token", msg)
+	p, err := prepareRequest("https://discord.com/api/webhooks/1/token", msg, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

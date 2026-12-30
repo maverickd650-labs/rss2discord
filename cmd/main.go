@@ -122,6 +122,7 @@ func main() {
 	var otlpEndpoint string
 	var watchNamespaces string
 	var watchWebhookSecrets bool
+	var extraWebhookHosts string
 	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
@@ -151,6 +152,10 @@ func main() {
 			"retries as soon as its Secret changes, instead of on its next scheduled reconcile. Requires list "+
 			"and watch on Secrets in every watched namespace; the Helm chart enables it, and that grant, only "+
 			"for namespace-scoped installs unless rbac.clusterWideSecretWatch is set.")
+	flag.StringVar(&extraWebhookHosts, "extra-webhook-hosts", "",
+		"Comma-separated hosts (host or host:port, port 443 if omitted) that webhook URLs may point at besides "+
+			"Discord's own, for servers with a Discord-compatible webhook API such as Fluxer. HTTPS is always "+
+			"required. Anyone who can create a FeedGroup and its Secret can then post to these hosts.")
 	// Development defaults to false so production deployments get
 	// structured JSON logs at info level rather than zap's human-oriented
 	// console encoder with debug-level and stack-traced warnings. Pass
@@ -162,6 +167,9 @@ func main() {
 	flag.Parse()
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
+
+	extraHosts, err := discord.ParseExtraHosts(extraWebhookHosts)
+	exitOnError(err, "Invalid --extra-webhook-hosts")
 
 	// if the enable-http2 flag is false (the default), http/2 should be disabled
 	// due to its vulnerabilities. More specifically, disabling http/2 will
@@ -222,12 +230,13 @@ func main() {
 	// creates, so a 429 seen by one FeedGroup also holds off every other
 	// FeedGroup sharing that webhook.
 	rssClient := rss.NewClientWithTransportWrap(transportWrap)
+	discordHTTPClient := discord.NewHTTPClientWithTransportWrap(transportWrap)
 
 	err = (&controller.FeedGroupReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
 		RSSClient:               rssClient,
-		DiscordClientBuilder:    controller.NewDiscordClientBuilder(discord.NewHTTPClientWithTransportWrap(transportWrap)),
+		DiscordClientBuilder:    controller.NewDiscordClientBuilder(discordHTTPClient, extraHosts),
 		MaxConcurrentReconciles: maxConcurrentFeedGroupReconciles,
 		WatchWebhookSecrets:     watchWebhookSecrets,
 	}).SetupWithManager(mgr)

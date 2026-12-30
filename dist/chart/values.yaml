@@ -43,6 +43,14 @@ manager:
   ##
   otlpEndpoint: ""
 
+  ## Hosts webhook URLs may point at besides Discord's own
+  ## (--extra-webhook-hosts), for servers with a Discord-compatible webhook API
+  ## such as Fluxer. Each entry is a host or host:port (443 if omitted), matched
+  ## exactly; HTTPS is always required. Anyone who can create a FeedGroup and
+  ## its Secret can post to these hosts, so list only servers you trust.
+  ##
+  extraWebhookHosts: []
+
   ## Log verbosity (--zap-log-level): debug, info, error, or an integer > 0
   ## for higher verbosity. Omitted when empty, which keeps the manager default.
   ##
