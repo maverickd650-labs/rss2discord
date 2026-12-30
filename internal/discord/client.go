@@ -501,13 +501,7 @@ var publicTargetPart = regexp.MustCompile(`^(api|webhooks|v?[0-9]{1,9}|slack|git
 // length, both as sent and unescaped; the token's own position always does.
 func redactTarget(detail, target string) string {
 	parts := strings.FieldsFunc(target, func(r rune) bool { return strings.ContainsRune("/?&=#", r) })
-	plain := make([]string, len(parts)) // unescaped, as a server's router reads them
-	for i, part := range parts {
-		plain[i] = part
-		if p, err := url.PathUnescape(part); err == nil {
-			plain[i] = p
-		}
-	}
+	plain := unescapeAll(parts)
 	for i := 2; i < len(parts); i++ { // skip the scheme and host
 		isToken := strings.EqualFold(plain[i-2], "webhooks") // webhooks/{id}/{token}
 		if !isToken && publicTargetPart.MatchString(plain[i]) {
@@ -517,6 +511,19 @@ func redactTarget(detail, target string) string {
 		detail = strings.ReplaceAll(detail, plain[i], "[redacted]")
 	}
 	return detail
+}
+
+// unescapeAll percent-decodes each part, as a server's router reads it; one
+// that isn't valid percent-encoding is kept as it is.
+func unescapeAll(parts []string) []string {
+	plain := make([]string, len(parts))
+	for i, part := range parts {
+		plain[i] = part
+		if p, err := url.PathUnescape(part); err == nil {
+			plain[i] = p
+		}
+	}
+	return plain
 }
 
 // decodeErrorDetail extracts Discord's machine-readable error code/message
