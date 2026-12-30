@@ -243,7 +243,23 @@ A `replace` result larger than 1 MiB also fails that entry's render, including i
 
 ### Webhook URLs
 
-Webhook URLs copied from Discord's PTB or Canary clients (`ptb.discord.com`, `canary.discord.com`) are accepted and sent to `discord.com`; only Discord's own hosts are ever contacted.
+Webhook URLs copied from Discord's PTB or Canary clients (`ptb.discord.com`, `canary.discord.com`) are accepted and sent to `discord.com`. Only Discord's own hosts are contacted unless you allow others, as below.
+
+### Fluxer and other Discord-compatible servers
+
+Any server that accepts Discord's webhook format can receive posts once you allow its host. [Fluxer](https://fluxer.com), hosted or self-hosted, has such an API. Take the host from the webhook URL that the server shows you and install the chart with it:
+
+```bash
+helm upgrade --install rss2discord-operator oci://ghcr.io/maverickd650-labs/charts/rss2discord-operator \
+  --namespace rss2discord-operator-system --create-namespace \
+  --set 'manager.extraWebhookHosts={chat.example.com}'
+```
+
+Without Helm, pass `--extra-webhook-hosts=chat.example.com` to the manager. Then store the webhook URL in the Secret as usual.
+
+- Entries match exactly, without wildcards. Add the port if it isn't 443 (`chat.example.com:8443`).
+- The webhook URL must use HTTPS, and the certificate must be trusted. For a private certificate authority, mount its PEM certificate as a volume at `/etc/pki/tls/certs` with `manager.extraVolumes` and `manager.extraVolumeMounts`.
+- The setting belongs to whoever runs the operator, because anyone who can create a FeedGroup and its Secret can then post to those hosts. Private addresses are allowed if you list them.
 
 ### Forum channels
 
@@ -308,6 +324,7 @@ manager:
     # tag: ""   # defaults to the chart's appVersion (charts released after 0.20.0 also pin the digest)
   # maxConcurrentReconciles: 1   # --max-concurrent-feedgroup-reconciles
   # otlpEndpoint: ""             # --otlp-endpoint (tracing off when empty)
+  # extraWebhookHosts: []        # --extra-webhook-hosts (Discord only when empty)
   # logLevel: ""                 # --zap-log-level: debug, info, error or an integer
   resources:
     limits:

@@ -328,7 +328,7 @@ var _ = Describe("Webhook Secret watch", func() {
 			Client:               mgr.GetClient(),
 			Scheme:               mgr.GetScheme(),
 			RSSClient:            testRSSClient(),
-			DiscordClientBuilder: NewDiscordClientBuilder(discordServer.Client()),
+			DiscordClientBuilder: NewDiscordClientBuilder(discordServer.Client(), nil),
 			WatchWebhookSecrets:  watchWebhookSecrets,
 		}).SetupWithManager(mgr)).To(Succeed())
 

@@ -22,6 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -43,7 +44,7 @@ func TestNewDiscordClientBuilder_DefaultHTTPClient(t *testing.T) {
 	http.DefaultTransport = discordServer.server.Client().Transport
 	t.Cleanup(func() { http.DefaultTransport = previous })
 
-	sender := NewDiscordClientBuilder(nil)(discordServer.URL())
+	sender := NewDiscordClientBuilder(nil, nil)(discordServer.URL())
 	if err := sender.SendMessage(t.Context(), discord.Message{Content: messageContent}); err != nil {
 		t.Fatalf("SendMessage() error = %v, want nil", err)
 	}
@@ -52,12 +53,31 @@ func TestNewDiscordClientBuilder_DefaultHTTPClient(t *testing.T) {
 	}
 }
 
+func TestNewDiscordClientBuilder_PassesExtraHosts(t *testing.T) {
+	var gotHost string
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	hosts, err := discord.ParseExtraHosts("chat.example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sender := NewDiscordClientBuilder(srv.Client(), hosts)("https://chat.example.com/webhooks/1/token")
+	if err := sender.SendMessage(t.Context(), discord.Message{Content: messageContent}); err != nil {
+		t.Fatalf("SendMessage() to an allowed extra host = %v, want nil", err)
+	}
+	if gotHost != "chat.example.com" {
+		t.Fatalf("request host = %q, want the extra host", gotHost)
+	}
+}
+
 func TestNewDiscordClientBuilder_SharesHTTPClientAndRateLimiter(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		discordServer := NewMockDiscordServer(t)
 		discordServer.FailNextRequestsRateLimited(1, "60")
 
-		build := NewDiscordClientBuilder(discordServer.server.Client())
+		build := NewDiscordClientBuilder(discordServer.server.Client(), nil)
 		first, second := build(discordServer.URL()), build(discordServer.URL())
 
 		if _, ok := errors.AsType[*discord.RateLimitError](first.SendMessage(t.Context(), discord.Message{Content: "first"})); !ok {

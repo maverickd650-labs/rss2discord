@@ -93,6 +93,9 @@ spec:
         {{- with .Values.manager.logLevel }}
         - --zap-log-level={{ . }}
         {{- end }}
+        {{- with .Values.manager.extraWebhookHosts }}
+        - --extra-webhook-hosts={{ join "," . }}
+        {{- end }}
         {{- with include "rss2discord-operator.watchNamespaces" . }}
         - --watch-namespaces={{ . }}
         {{- end }}

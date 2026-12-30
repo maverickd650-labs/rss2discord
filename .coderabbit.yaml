@@ -60,8 +60,9 @@ reviews:
         Preserve namespace precedence in nsTexts/pickText (text.go).
     - path: "internal/discord/client.go"
       instructions: >-
-        Only send to HTTPS hosts in AllowedWebhookHosts (Discord domains); never
-        widen it for tests. Keep content sanitization, @everyone/@here
+        Only send to HTTPS hosts in AllowedWebhookHosts (Discord domains) or the
+        administrator's --extra-webhook-hosts (extrahosts.go); never widen it
+        for tests. Keep content sanitization, @everyone/@here
         suppression, javascript:/data: URI stripping and length clamping on
         every field. Never log, wrap into errors, or put in Events/metrics the
         webhook URL or token.

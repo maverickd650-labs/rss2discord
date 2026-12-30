@@ -35,6 +35,7 @@ spec:
         - --max-concurrent-feedgroup-reconciles=4
         - --otlp-endpoint=otel-collector.observability:4317
         - --zap-log-level=debug
+        - --extra-webhook-hosts=chat.example.com,lan.example.com:8443
         - --leader-elect
         command:
         - /manager

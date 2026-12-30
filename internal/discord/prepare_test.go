@@ -38,7 +38,7 @@ func TestPrepareRequest_Accepts(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := prepareRequest(tt.webhookURL, tt.msg)
+			p, err := prepareRequest(tt.webhookURL, tt.msg, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -60,7 +60,7 @@ func TestPrepareRequest_Accepts(t *testing.T) {
 }
 
 func TestPrepareRequest_ThreadIDIsQueryEncoded(t *testing.T) {
-	p, err := prepareRequest(prepareURL, Message{Content: "hi", ThreadID: "a&b=c"})
+	p, err := prepareRequest(prepareURL, Message{Content: "hi", ThreadID: "a&b=c"}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +94,7 @@ func TestPrepareRequest_Rejects(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			p, err := prepareRequest(tt.webhookURL, tt.msg)
+			p, err := prepareRequest(tt.webhookURL, tt.msg, nil)
 			if err == nil {
 				t.Fatalf("expected an error, got a request to %q", p.target)
 			}
@@ -119,7 +119,7 @@ func TestPrepareRequest_AppliesFit(t *testing.T) {
 			Title:       strings.Repeat("a", MaxEmbedTitleLength+10),
 			Description: strings.Repeat("d", MaxEmbedDescriptionLength+10),
 		},
-	})
+	}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +147,7 @@ func TestPrepareRequest_AppliesFit(t *testing.T) {
 // Fit leaves non-empty is accepted: the emptiness check runs on the fitted
 // message.
 func TestPrepareRequest_EmptyCheckRunsAfterFit(t *testing.T) {
-	if _, err := prepareRequest(prepareURL, Message{Content: "\n\t "}); err == nil {
+	if _, err := prepareRequest(prepareURL, Message{Content: "\n\t "}, nil); err == nil {
 		t.Fatal("expected a whitespace-only message to be rejected")
 	}
 }

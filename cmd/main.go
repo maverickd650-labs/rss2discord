@@ -111,6 +111,24 @@ func newMetricsServerOptions(metricsAddr string, secureMetrics bool, tlsOpts []f
 	return metricsServerOptions
 }
 
+// metricsTLSOptions returns the metrics server's TLS options: HTTP/2 is off
+// unless enableHTTP2 is set.
+func metricsTLSOptions(enableHTTP2 bool) []func(*tls.Config) {
+	if enableHTTP2 {
+		return nil
+	}
+	// if the enable-http2 flag is false (the default), http/2 should be disabled
+	// due to its vulnerabilities. More specifically, disabling http/2 will
+	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
+	// Rapid Reset CVEs. For more information see:
+	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
+	// - https://github.com/advisories/GHSA-4374-p667-p6c8
+	return []func(*tls.Config){func(c *tls.Config) {
+		setupLog.Info("Disabling HTTP/2")
+		c.NextProtos = []string{"http/1.1"}
+	}}
+}
+
 func main() {
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
@@ -122,7 +140,7 @@ func main() {
 	var otlpEndpoint string
 	var watchNamespaces string
 	var watchWebhookSecrets bool
-	var tlsOpts []func(*tls.Config)
+	var extraWebhookHosts string
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -151,6 +169,10 @@ func main() {
 			"retries as soon as its Secret changes, instead of on its next scheduled reconcile. Requires list "+
 			"and watch on Secrets in every watched namespace; the Helm chart enables it, and that grant, only "+
 			"for namespace-scoped installs unless rbac.clusterWideSecretWatch is set.")
+	flag.StringVar(&extraWebhookHosts, "extra-webhook-hosts", "",
+		"Comma-separated hosts (host or host:port, port 443 if omitted) that webhook URLs may point at besides "+
+			"Discord's own, for servers with a Discord-compatible webhook API such as Fluxer. HTTPS is always "+
+			"required. Anyone who can create a FeedGroup and its Secret can then post to these hosts.")
 	// Development defaults to false so production deployments get
 	// structured JSON logs at info level rather than zap's human-oriented
 	// console encoder with debug-level and stack-traced warnings. Pass
@@ -163,22 +185,10 @@ func main() {
 
 	ctrl.SetLogger(zap.New(zap.UseFlagOptions(&opts)))
 
-	// if the enable-http2 flag is false (the default), http/2 should be disabled
-	// due to its vulnerabilities. More specifically, disabling http/2 will
-	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
-	// Rapid Reset CVEs. For more information see:
-	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
-	// - https://github.com/advisories/GHSA-4374-p667-p6c8
-	disableHTTP2 := func(c *tls.Config) {
-		setupLog.Info("Disabling HTTP/2")
-		c.NextProtos = []string{"http/1.1"}
-	}
+	extraHosts, err := discord.ParseExtraHosts(extraWebhookHosts)
+	exitOnError(err, "Invalid --extra-webhook-hosts")
 
-	if !enableHTTP2 {
-		tlsOpts = append(tlsOpts, disableHTTP2)
-	}
-
-	metricsServerOptions := newMetricsServerOptions(metricsAddr, secureMetrics, tlsOpts,
+	metricsServerOptions := newMetricsServerOptions(metricsAddr, secureMetrics, metricsTLSOptions(enableHTTP2),
 		metricsCertPath, metricsCertName, metricsCertKey)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
@@ -222,12 +232,13 @@ func main() {
 	// creates, so a 429 seen by one FeedGroup also holds off every other
 	// FeedGroup sharing that webhook.
 	rssClient := rss.NewClientWithTransportWrap(transportWrap)
+	discordHTTPClient := discord.NewHTTPClientWithTransportWrap(transportWrap)
 
 	err = (&controller.FeedGroupReconciler{
 		Client:                  mgr.GetClient(),
 		Scheme:                  mgr.GetScheme(),
 		RSSClient:               rssClient,
-		DiscordClientBuilder:    controller.NewDiscordClientBuilder(discord.NewHTTPClientWithTransportWrap(transportWrap)),
+		DiscordClientBuilder:    controller.NewDiscordClientBuilder(discordHTTPClient, extraHosts),
 		MaxConcurrentReconciles: maxConcurrentFeedGroupReconciles,
 		WatchWebhookSecrets:     watchWebhookSecrets,
 	}).SetupWithManager(mgr)

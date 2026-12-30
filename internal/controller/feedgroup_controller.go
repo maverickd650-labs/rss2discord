@@ -382,7 +382,7 @@ func (r *FeedGroupReconciler) withDefaults() {
 			r.RSSClient = rss.NewClient(nil)
 		}
 		if r.DiscordClientBuilder == nil {
-			r.DiscordClientBuilder = NewDiscordClientBuilder(nil)
+			r.DiscordClientBuilder = NewDiscordClientBuilder(nil, nil)
 		}
 	})
 }

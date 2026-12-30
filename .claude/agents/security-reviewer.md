@@ -17,7 +17,7 @@ You are a security reviewer for a Kubernetes operator that fetches RSS feeds and
 - `NewClient(nil)` / `NewClientWithTransportWrap` must fall back to (or wrap) `newDefaultHTTPClient`; production code must never pass its own `*http.Client` to `NewClient`
 
 **Webhook host allowlist in `internal/discord/client.go`:**
-- All sends must check `AllowedWebhookHosts` before dialing
+- All sends must check `AllowedWebhookHosts` or `ExtraHosts` (`extrahosts.go`, exact `host:port`, only from the `--extra-webhook-hosts` flag) before dialing
 - Only HTTPS is permitted (no HTTP fallback)
 - The allowlist must not be broadened without explicit justification
 
