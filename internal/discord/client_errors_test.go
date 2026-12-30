@@ -96,7 +96,7 @@ func TestRedactTarget_ShortTokens(t *testing.T) {
 		{"https://chat.example.com/webhooks/1/TOKEN", ": Cannot POST /webhooks/1/TOKEN (code 10015)", ": Cannot POST /webhooks/1/[redacted] (code 10015)"},
 		{"https://chat.example.com/api/v10/webhooks/1/xyz?thread_id=5", ": /api/v10/webhooks/1/xyz?thread_id=5", ": /api/v10/webhooks/1/[redacted]?thread_id=5"},
 		{"https://chat.example.com/hook?key=k9", ": bad key k9", ": bad [redacted] [redacted]"},
-		{"https://chat.example.com", ": bad", ": bad"},
+		{"https://chat.example.com", ": no path", ": no path"},
 	} {
 		if got := redactTarget(tc.detail, tc.target); got != tc.want {
 			t.Errorf("redactTarget(%q, %q) = %q, want %q", tc.detail, tc.target, got, tc.want)
