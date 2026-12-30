@@ -6,8 +6,8 @@ paths:
 
 # API types
 
-- After any change, run `mise run manifests generate` and commit the output. A stale apply configuration
-  drops the new field from every status write (`TestStatusApplyConfigurationCoversAllFields`).
+- After any change, run `mise run manifests && mise run generate` and commit the output. A stale
+  apply configuration drops the new field from every status write (`TestStatusApplyConfigurationCoversAllFields`).
 - Give every new field validation markers: length, item count, and a range, pattern or enum where one fits.
 - Mark each field `+required` or `+optional`. Make an optional number a pointer when zero means something
   different from unset.

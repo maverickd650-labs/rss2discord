@@ -22,11 +22,13 @@ retry or status code.
 
 Run tasks with `mise run <task>`, never `golangci-lint` or a whole-suite `go test` directly: the tasks
 run codegen, fetch the envtest binaries and use a custom lint binary. CI runs the same tasks.
-`.mise/config.toml` lists them all.
+`.mise/config.toml` lists them all. Run one task per command: mise passes any later words to the first
+task as arguments.
 
 - `mise run test`: codegen, `fmt`, `vet`, then all tests except e2e
 - `mise run lint-fix`: lint, applying fixes
-- `mise run manifests generate`: regenerate CRDs, RBAC, deepcopy and apply configurations
+- `mise run manifests`: regenerate CRDs and RBAC
+- `mise run generate`: regenerate deepcopy and apply configurations
 - `mise run helm-chart-refresh`: regenerate `dist/chart` from `config/`
 - `mise run test-e2e`: e2e tests. They delete resources freely, so only run them against their own Kind
   cluster (`rss2discord-operator-test-e2e`, created if missing), never a shared or real one.
@@ -41,8 +43,8 @@ go test ./internal/controller/ -run TestControllers -args -ginkgo.focus="substri
 ## Before you finish
 
 - After changing any `*.go` file, run `mise run lint-fix` and `mise run test`.
-- After changing `*_types.go` or a `+kubebuilder` marker, run `mise run manifests generate` first and
-  commit the generated files.
+- After changing `*_types.go` or a `+kubebuilder` marker, first run `mise run manifests` and
+  `mise run generate`, and commit the generated files.
 - After changing CRDs, RBAC or `config/manager`, also run `mise run helm-chart-refresh`.
 
 ## Do not edit by hand

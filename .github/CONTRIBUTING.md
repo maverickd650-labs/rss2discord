@@ -21,7 +21,7 @@ tasks wire up codegen, envtest assets, and a custom lint binary first.
 
 ## Making a change
 
-1. After editing `*_types.go` or `+kubebuilder` markers: `mise run manifests generate`.
+1. After editing `*_types.go` or `+kubebuilder` markers: `mise run manifests && mise run generate`.
 2. After editing any `*.go`: `mise run lint-fix` then `mise run test`.
 3. If `config/` (CRDs/RBAC/manager) changed: `mise run helm-chart-refresh` to regenerate
    `dist/chart/` without clobbering its hand-tuned templates.
