@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"strings"
+	"net/http/httptest"
 	"slices"
 	"sync"
 	"testing"
@@ -54,18 +54,21 @@ func TestNewDiscordClientBuilder_DefaultHTTPClient(t *testing.T) {
 }
 
 func TestNewDiscordClientBuilder_PassesExtraHosts(t *testing.T) {
-	discordServer := NewMockDiscordServer(t)
+	var gotHost string
+	srv := httptest.NewTestServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotHost = r.Host
+		w.WriteHeader(http.StatusNoContent)
+	}))
 	hosts, err := discord.ParseExtraHosts("chat.example.com")
 	if err != nil {
 		t.Fatal(err)
 	}
-	webhookURL := strings.Replace(discordServer.URL(), "discord.com", "chat.example.com", 1)
-	sender := NewDiscordClientBuilder(discordServer.server.Client(), hosts)(webhookURL)
+	sender := NewDiscordClientBuilder(srv.Client(), hosts)("https://chat.example.com/webhooks/1/token")
 	if err := sender.SendMessage(t.Context(), discord.Message{Content: messageContent}); err != nil {
 		t.Fatalf("SendMessage() to an allowed extra host = %v, want nil", err)
 	}
-	if got := discordServer.MessageCount(); got != 1 {
-		t.Fatalf("MessageCount() = %d, want 1", got)
+	if gotHost != "chat.example.com" {
+		t.Fatalf("request host = %q, want the extra host", gotHost)
 	}
 }
 
