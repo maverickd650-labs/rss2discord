@@ -447,7 +447,7 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 		return &HTTPStatusError{
 			StatusCode: resp.StatusCode,
 			Status:     resp.Status,
-			Detail:     decodeErrorDetail(resp.Body),
+			Detail:     redactTarget(decodeErrorDetail(resp.Body), p.target),
 		}
 	}
 	return nil
@@ -486,6 +486,29 @@ func (c *Client) notePacing(key string, h http.Header) {
 		return
 	}
 	c.rateLimiter.pace(key, d)
+}
+
+// minSecretLength is the shortest part of a webhook URL that redactTarget
+// treats as secret. Webhook tokens are far longer, and the fixed parts of the
+// path ("api", "v10", "webhooks") are shorter.
+const minSecretLength = 10
+
+// redactTarget removes the secret parts of the webhook URL target from detail,
+// text the server chose: a server or proxy that echoes the request path would
+// otherwise put the token into FeedGroup.Status, Events and logs. Every long
+// path segment and query value goes, both as sent and unescaped.
+func redactTarget(detail, target string) string {
+	parts := strings.FieldsFunc(target, func(r rune) bool { return strings.ContainsRune("/?&=#", r) })
+	for _, part := range parts[min(2, len(parts)):] { // skip the scheme and host
+		if len(part) < minSecretLength {
+			continue
+		}
+		detail = strings.ReplaceAll(detail, part, "[redacted]")
+		if plain, err := url.PathUnescape(part); err == nil {
+			detail = strings.ReplaceAll(detail, plain, "[redacted]")
+		}
+	}
+	return detail
 }
 
 // decodeErrorDetail extracts Discord's machine-readable error code/message

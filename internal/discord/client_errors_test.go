@@ -1,6 +1,7 @@
 package discord
 
 import (
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -59,4 +60,31 @@ func TestSendMessage_RespectsTimeout(t *testing.T) {
 			t.Fatal("expected timeout-related error, got nil")
 		}
 	})
+}
+
+// TestSendMessage_RedactsEchoedWebhookURL pins that a server or proxy echoing
+// the request in its error body can't put the webhook token into the error.
+func TestSendMessage_RedactsEchoedWebhookURL(t *testing.T) {
+	const escaped, plain = "SUPER%2FSECRET-TOKEN", "SUPER/SECRET-TOKEN"
+	for _, tc := range []struct{ name, body, want string }{
+		{"in the message", `{"message":"Cannot POST /api/webhooks/1/` + escaped + `","code":"NOT_FOUND"}`, "(code NOT_FOUND)"},
+		{"unescaped", `{"message":"no webhook ` + plain + `"}`, "no webhook [redacted]"},
+		{"in the code", `{"message":"bad","code":"` + escaped + `"}`, "bad (code [redacted])"},
+		{"in the message with a numeric code", `{"message":"/webhooks/1/` + escaped + `","code":10015}`, "(code 10015)"},
+		{"not echoed", `{"message":"Unknown webhook.","code":"UNKNOWN_WEBHOOK"}`, "Unknown webhook. (code UNKNOWN_WEBHOOK)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			httpClient := &http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+				return &http.Response{StatusCode: 404, Status: "404 Not Found", Body: io.NopCloser(strings.NewReader(tc.body))}, nil
+			})}
+			c := NewClient("https://discord.com/api/webhooks/1/"+escaped, WithHTTPClient(httpClient))
+			err := c.SendMessageText(t.Context(), "hi")
+			if err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("got %v, want it to contain %q", err, tc.want)
+			}
+			if strings.Contains(err.Error(), escaped) || strings.Contains(err.Error(), plain) {
+				t.Fatalf("error leaks the webhook token: %v", err)
+			}
+		})
+	}
 }

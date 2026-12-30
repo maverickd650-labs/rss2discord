@@ -20,6 +20,7 @@ func TestParseExtraHosts(t *testing.T) {
 			name: "several, trimmed and lowercased", list: " Chat.Example.com:8443 ,api.fluxer.app",
 			want: []string{"api.fluxer.app:443", "chat.example.com:8443"},
 		},
+		{name: "highest port", list: "chat.example.com:65535", want: []string{"chat.example.com:65535"}},
 		{name: "addresses", list: "192.168.1.20,[fd00::5]:8443", want: []string{"192.168.1.20:443", "[fd00::5]:8443"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -38,7 +39,7 @@ func TestParseExtraHosts_RejectsWhatCouldNeverMatch(t *testing.T) {
 	for _, entry := range []string{
 		"https://chat.example.com", "chat.example.com/api", "*.example.com", "*", "chat.example.com:", ":8443",
 		"chat.example.com:https", "user@chat.example.com", "chat.example.com?x=1", "chat.example.com#x", "chat.example.com.",
-		"a b.example.com",
+		"a b.example.com", "chat.example.com:0", "chat.example.com:65536", "chat.example.com:0443",
 	} {
 		if hosts, err := ParseExtraHosts("ok.example.com," + entry); err == nil {
 			t.Errorf("ParseExtraHosts accepted %q as %v", entry, hosts)

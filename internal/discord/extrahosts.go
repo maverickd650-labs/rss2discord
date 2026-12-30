@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/netip"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"k8s.io/apimachinery/pkg/util/validation"
@@ -47,7 +48,7 @@ func parseHostEntry(entry string) (u *url.URL, ok bool) {
 	if err != nil || u.Host != entry {
 		return nil, false
 	}
-	return u, !strings.HasSuffix(entry, ":") && validHostname(u.Hostname())
+	return u, !strings.HasSuffix(entry, ":") && validPort(u.Port()) && validHostname(u.Hostname())
 }
 
 // allows reports whether u's host and port are exactly one of the entries. It
@@ -62,6 +63,16 @@ func hostPort(u *url.URL) string {
 		port = defaultHTTPSPort
 	}
 	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
+
+// validPort reports whether port is empty (the default) or a TCP port written
+// as hostPort will compare it: 1-65535, without leading zeros.
+func validPort(port string) bool {
+	if port == "" {
+		return true
+	}
+	n, err := strconv.ParseUint(port, 10, 16)
+	return err == nil && n > 0 && strconv.FormatUint(n, 10) == port
 }
 
 func validHostname(host string) bool {
