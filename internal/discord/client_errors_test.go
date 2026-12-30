@@ -88,3 +88,18 @@ func TestSendMessage_RedactsEchoedWebhookURL(t *testing.T) {
 		})
 	}
 }
+
+// TestRedactTarget_ShortTokens pins that a token is redacted whatever its
+// length, since a Discord-compatible server may issue short ones.
+func TestRedactTarget_ShortTokens(t *testing.T) {
+	for _, tc := range []struct{ target, detail, want string }{
+		{"https://chat.example.com/webhooks/1/TOKEN", ": Cannot POST /webhooks/1/TOKEN (code 10015)", ": Cannot POST /webhooks/1/[redacted] (code 10015)"},
+		{"https://chat.example.com/api/v10/webhooks/1/xyz?thread_id=5", ": /api/v10/webhooks/1/xyz?thread_id=5", ": /api/v10/webhooks/1/[redacted]?thread_id=5"},
+		{"https://chat.example.com/hook?key=k9", ": bad key k9", ": bad [redacted] [redacted]"},
+		{"https://chat.example.com", ": bad", ": bad"},
+	} {
+		if got := redactTarget(tc.detail, tc.target); got != tc.want {
+			t.Errorf("redactTarget(%q, %q) = %q, want %q", tc.detail, tc.target, got, tc.want)
+		}
+	}
+}
