@@ -498,11 +498,13 @@ var publicTargetPart = regexp.MustCompile(`^(api|webhooks|v?[0-9]{1,9}|slack|git
 // text the server chose: a server or proxy that echoes the request path would
 // otherwise put the token into FeedGroup.Status, Events and logs. Every path
 // segment and query part but the publicTargetPart ones goes, whatever its
-// length, both as sent and unescaped.
+// length, both as sent and unescaped; the token's own position always does.
 func redactTarget(detail, target string) string {
 	parts := strings.FieldsFunc(target, func(r rune) bool { return strings.ContainsRune("/?&=#", r) })
-	for _, part := range parts[min(2, len(parts)):] { // skip the scheme and host
-		if publicTargetPart.MatchString(part) {
+	for i := 2; i < len(parts); i++ { // skip the scheme and host
+		part := parts[i]
+		isToken := parts[i-2] == "webhooks" // webhooks/{id}/{token}
+		if !isToken && publicTargetPart.MatchString(part) {
 			continue
 		}
 		detail = strings.ReplaceAll(detail, part, "[redacted]")
