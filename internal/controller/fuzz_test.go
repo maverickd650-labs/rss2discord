@@ -31,7 +31,7 @@ import (
 // httpURLOrEmpty (strips any non-http(s) scheme -- javascript:/data: URIs
 // included) and discord.Truncate (Discord's message length clamp). Neither
 // touches the network or the SSRF/webhook-host guards in internal/rss or
-// internal/discord (see CLAUDE.md) -- this fuzz target is deliberately
+// internal/discord (see .claude/rules/outbound-http.md) -- this fuzz target is deliberately
 // scoped to the pure helpers only, per ground rule 1 in
 // docs/plans/issue-106-testing-infra.md.
 func FuzzControllerSanitizers(f *testing.F) {

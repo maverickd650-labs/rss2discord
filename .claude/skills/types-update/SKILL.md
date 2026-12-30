@@ -1,18 +1,18 @@
 ---
 name: types-update
-description: After editing *_types.go or kubebuilder markers, regenerate CRDs, DeepCopy, lint, and run tests in the correct order
+description: After editing *_types.go or kubebuilder markers, regenerate the derived files, lint and test in the correct order
 disable-model-invocation: true
 ---
 
-Run this after any change to `api/**/*_types.go` or kubebuilder markers (`// +kubebuilder:...`):
+Run these in order after any change to `api/**/*_types.go` or a `// +kubebuilder:...` marker:
 
-```bash
-mise run manifests   # regenerate CRDs and RBAC from markers
-mise run generate    # regenerate DeepCopy methods (zz_generated.*.go)
-mise run lint-fix    # auto-fix code style
-mise run test        # run unit tests
-```
+1. `mise run manifests` for CRDs and RBAC, then `mise run generate` for deepcopy and apply configurations.
+2. `mise run lint-fix`
+3. `mise run helm-chart-refresh` to copy the CRD and RBAC changes into `dist/chart`.
+4. If a `+kubebuilder:rbac` marker changed, copy the new rules from `config/rbac/role.yaml` into
+   `dist/chart/templates/rbac/manager-role.yaml` by hand. Then run `go test ./test/chart -update` with the
+   mise-pinned Helm on `PATH` and review the golden diff.
+5. `mise run test`
 
-Then verify `config/crd/bases/` reflects the expected schema changes before committing.
-
-**Do not skip steps** — `manifests` and `generate` produce separate outputs that both must be up to date.
+Then check that `git diff` shows the expected schema change in `config/crd/bases/`, `dist/install.yaml` and
+`dist/chart/templates/crd/`.

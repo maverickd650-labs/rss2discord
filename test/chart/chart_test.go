@@ -17,7 +17,7 @@ limitations under the License.
 // Package chart holds golden-file regression tests for dist/chart. They
 // don't validate template syntax (helm lint already does that in CI) --
 // they pin down the *content* of the hand-tuned files mise run
-// helm-chart-refresh knows to preserve (see CLAUDE.md), so a refresh
+// helm-chart-refresh knows to preserve (see .claude/rules/chart-and-manifests.md), so a refresh
 // regression shows up as a test failure instead of only in `git diff`
 // during code review.
 package chart
@@ -137,7 +137,7 @@ func runHelmTemplate(t *testing.T, showOnly string, setValues ...string) (string
 }
 
 // TestChartGolden renders each of the chart's hand-tuned files (see
-// CLAUDE.md's dist/chart section) under the value combinations that flip
+// .claude/rules/chart-and-manifests.md) under the value combinations that flip
 // their content, and compares the result byte-for-byte against a checked-in
 // golden file. helm lint (the only other chart check in CI) validates
 // syntax, not content, so this is the only thing that would catch e.g.

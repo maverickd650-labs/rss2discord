@@ -93,7 +93,7 @@ type outcomeMatcher struct {
 // to carve it out, which is itself evidence the dashboard accounts for that
 // outcome -- true negated-selection semantics would instead say
 // "rate_limited" is the one outcome that panel *excludes*, which would wrongly
-// flag a documented, intentional exception (see CLAUDE.md/the plan) as a
+// flag a documented, intentional exception (see .claude/rules/controller.md) as a
 // coverage gap.
 func (m outcomeMatcher) namesOutcome(outcome string) bool {
 	if m.op == "=" {
@@ -153,7 +153,7 @@ func anyMatcherNames(matchers []outcomeMatcher, outcome string) bool {
 // TestObservabilityContract cross-checks the outcome labels
 // internal/controller can actually emit against the matchers in the
 // rendered Grafana dashboard and PrometheusRule, in both directions -- see
-// CLAUDE.md's "metrics use a single outcome label" section for why this
+// "Failures, retries and metrics" in .claude/rules/controller.md for why this
 // contract has to hold.
 func TestObservabilityContract(t *testing.T) {
 	dashboard := renderChartTemplate(t, "templates/prometheus/grafana-dashboard.yaml", "--set", "grafanaDashboard.enabled=true")
