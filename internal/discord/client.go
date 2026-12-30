@@ -287,7 +287,10 @@ const maxCooldown = time.Hour
 // (ok is false), while +Inf and anything at or above maxCooldown clamp to it.
 func boundedSeconds(value string) (d time.Duration, ok bool) {
 	seconds, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
-	if err != nil || math.IsNaN(seconds) || seconds < 0 {
+	if err != nil {
+		return 0, false
+	}
+	if math.IsNaN(seconds) || seconds < 0 {
 		return 0, false
 	}
 	if seconds >= maxCooldown.Seconds() {
@@ -379,26 +382,38 @@ func prepareRequest(webhookURL string, msg Message, extra ExtraHosts) (preparedR
 		parsedURL.RawQuery = query.Encode()
 	}
 
-	payload := discordPayload{
-		Content:         msg.Content,
-		ThreadName:      msg.ThreadName,
-		Username:        msg.Username,
-		AvatarURL:       msg.AvatarURL,
-		AllowedMentions: discordAllowedMentions{Parse: []string{}, Roles: msg.MentionRoleIDs, Users: msg.MentionUserIDs},
-		Flags:           msg.flags(),
-	}
-	if msg.ThreadName != "" {
-		// applied_tags only applies to a new forum post.
-		payload.AppliedTags = msg.AppliedTags
-	}
-	if msg.Embed != nil {
-		payload.Embeds = []discordEmbed{embedToPayload(*msg.Embed)}
-	}
 	// The payload is strings, an int and string slices, so encoding it has no
 	// failing input; the error is still returned rather than dropped, without
 	// a branch no input can reach. Callers check it before using the request.
-	body, err := json.Marshal(payload)
+	body, err := json.Marshal(messageToPayload(msg))
 	return preparedRequest{limiterKey: webhookURL, target: parsedURL.String(), body: body}, err
+}
+
+// awaitSendSlot waits on the shared rate limiter for the webhook's bucket (key)
+// and reserves a send in it. It returns a *RateLimitError if the bucket is
+// cooling down. Without a limiter every send may go at once.
+func (c *Client) awaitSendSlot(ctx context.Context, key string) error {
+	if c.rateLimiter == nil {
+		return nil
+	}
+	if err := c.rateLimiter.wait(ctx, key); err != nil {
+		return err
+	}
+	if remaining, cooling := c.rateLimiter.reserve(key); cooling {
+		return &RateLimitError{RetryAfter: remaining}
+	}
+	return nil
+}
+
+// noteRateLimited handles a 429's headers: it puts the webhook's bucket (key)
+// in the shared limiter, if there is one, on cooldown for the Retry-After, and
+// returns that wait as a *RateLimitError.
+func (c *Client) noteRateLimited(key string, h http.Header) error {
+	retryAfter := parseRetryAfter(h.Get("Retry-After"))
+	if c.rateLimiter != nil {
+		c.rateLimiter.cooldown(key, retryAfter)
+	}
+	return &RateLimitError{RetryAfter: retryAfter}
 }
 
 // exchange sends an already-prepared request: it waits on and reserves the
@@ -407,13 +422,8 @@ func prepareRequest(webhookURL string, msg Message, extra ExtraHosts) (preparedR
 // that decides whether the target is acceptable happened in prepareRequest.
 // Errors never contain the webhook URL (see redactURLError).
 func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
-	if c.rateLimiter != nil {
-		if err := c.rateLimiter.wait(ctx, p.limiterKey); err != nil {
-			return err
-		}
-		if remaining, cooling := c.rateLimiter.reserve(p.limiterKey); cooling {
-			return &RateLimitError{RetryAfter: remaining}
-		}
+	if err := c.awaitSendSlot(ctx, p.limiterKey); err != nil {
+		return err
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.target, bytes.NewReader(p.body))
@@ -434,11 +444,7 @@ func (c *Client) exchange(ctx context.Context, p preparedRequest) error {
 	defer func() { _ = resp.Body.Close() }()
 
 	if resp.StatusCode == http.StatusTooManyRequests {
-		retryAfter := parseRetryAfter(resp.Header.Get("Retry-After"))
-		if c.rateLimiter != nil {
-			c.rateLimiter.cooldown(p.limiterKey, retryAfter)
-		}
-		return &RateLimitError{RetryAfter: retryAfter}
+		return c.noteRateLimited(p.limiterKey, resp.Header)
 	}
 
 	// A failed request spends the webhook's bucket like a successful one.
@@ -522,6 +528,26 @@ func decodeErrorDetail(body io.Reader) string {
 		return fmt.Sprintf(": %s", parsed.Message)
 	}
 	return ""
+}
+
+// messageToPayload converts an already-fitted msg to the webhook payload.
+func messageToPayload(msg Message) discordPayload {
+	payload := discordPayload{
+		Content:         msg.Content,
+		ThreadName:      msg.ThreadName,
+		Username:        msg.Username,
+		AvatarURL:       msg.AvatarURL,
+		AllowedMentions: discordAllowedMentions{Parse: []string{}, Roles: msg.MentionRoleIDs, Users: msg.MentionUserIDs},
+		Flags:           msg.flags(),
+	}
+	if msg.ThreadName != "" {
+		// applied_tags only applies to a new forum post.
+		payload.AppliedTags = msg.AppliedTags
+	}
+	if msg.Embed != nil {
+		payload.Embeds = []discordEmbed{embedToPayload(*msg.Embed)}
+	}
+	return payload
 }
 
 // embedToPayload converts e to the webhook payload, omitting empty media,
