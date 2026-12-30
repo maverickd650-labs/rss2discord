@@ -501,16 +501,20 @@ var publicTargetPart = regexp.MustCompile(`^(api|webhooks|v?[0-9]{1,9}|slack|git
 // length, both as sent and unescaped; the token's own position always does.
 func redactTarget(detail, target string) string {
 	parts := strings.FieldsFunc(target, func(r rune) bool { return strings.ContainsRune("/?&=#", r) })
+	plain := make([]string, len(parts)) // unescaped, as a server's router reads them
+	for i, part := range parts {
+		plain[i] = part
+		if p, err := url.PathUnescape(part); err == nil {
+			plain[i] = p
+		}
+	}
 	for i := 2; i < len(parts); i++ { // skip the scheme and host
-		part := parts[i]
-		isToken := parts[i-2] == "webhooks" // webhooks/{id}/{token}
-		if !isToken && publicTargetPart.MatchString(part) {
+		isToken := strings.EqualFold(plain[i-2], "webhooks") // webhooks/{id}/{token}
+		if !isToken && publicTargetPart.MatchString(plain[i]) {
 			continue
 		}
-		detail = strings.ReplaceAll(detail, part, "[redacted]")
-		if plain, err := url.PathUnescape(part); err == nil {
-			detail = strings.ReplaceAll(detail, plain, "[redacted]")
-		}
+		detail = strings.ReplaceAll(detail, parts[i], "[redacted]")
+		detail = strings.ReplaceAll(detail, plain[i], "[redacted]")
 	}
 	return detail
 }
