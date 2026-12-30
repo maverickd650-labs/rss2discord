@@ -46,42 +46,53 @@ func TestParseExtraHosts_RejectsWhatCouldNeverMatch(t *testing.T) {
 	}
 }
 
-// TestPrepareRequest_ExtraHosts pins that an extra host widens the allowlist by
-// exactly that host and port, and never relaxes HTTPS.
-func TestPrepareRequest_ExtraHosts(t *testing.T) {
-	const path = "/webhooks/1/" + prepareToken
+const extraHostPath = "/webhooks/1/" + prepareToken
+
+func testExtraHosts(t *testing.T) ExtraHosts {
+	t.Helper()
 	extra, err := ParseExtraHosts("chat.example.com,lan.example.com:8443")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tc := range []struct {
-		url  string
-		want bool
-	}{
-		{"https://chat.example.com" + path, true},
-		{"https://CHAT.example.com:443" + path, true},
-		{"https://lan.example.com:8443" + path, true},
-		{prepareURL, true},
-		{"http://chat.example.com" + path, false},
-		{"http://chat.example.com:443" + path, false},
-		{"https://chat.example.com:8443" + path, false},
-		{"https://lan.example.com" + path, false},
-		{"https://evil.chat.example.com" + path, false},
-		{"https://chat.example.com.evil.example" + path, false},
-		{"https://chat.example.com@evil.example" + path, false},
+	return extra
+}
+
+func TestPrepareRequest_AcceptsExtraHosts(t *testing.T) {
+	extra := testExtraHosts(t)
+	for _, target := range []string{
+		"https://chat.example.com" + extraHostPath,
+		"https://CHAT.example.com:443" + extraHostPath,
+		"https://lan.example.com:8443" + extraHostPath,
+		prepareURL, // Discord's own hosts stay allowed
 	} {
-		t.Run(tc.url, func(t *testing.T) {
-			p, err := prepareRequest(tc.url, Message{Content: "hi"}, extra)
-			if tc.want {
-				if err != nil || p.target != tc.url {
-					t.Fatalf("got target %q, err %v", p.target, err)
-				}
-				return
-			}
-			if err == nil || !strings.Contains(err.Error(), errNotAllowed) || strings.Contains(err.Error(), prepareToken) {
-				t.Fatalf("want a token-free allowlist rejection, got %v", err)
-			}
-		})
+		p, err := prepareRequest(target, Message{Content: "hi"}, extra)
+		if err != nil || p.target != target {
+			t.Errorf("%s: got target %q, err %v", target, p.target, err)
+		}
+	}
+}
+
+// TestPrepareRequest_RejectsBeyondExtraHosts pins that an extra host widens the
+// allowlist by exactly that host and port, and never relaxes HTTPS.
+func TestPrepareRequest_RejectsBeyondExtraHosts(t *testing.T) {
+	extra := testExtraHosts(t)
+	for _, origin := range []string{
+		"http://chat.example.com",
+		"http://chat.example.com:443",
+		"https://chat.example.com:8443",
+		"https://lan.example.com",
+		"https://evil.chat.example.com",
+		"https://chat.example.com.evil.example",
+		"https://chat.example.com@evil.example",
+	} {
+		_, err := prepareRequest(origin+extraHostPath, Message{Content: "hi"}, extra)
+		if err == nil || !strings.Contains(err.Error(), errNotAllowed) {
+			t.Errorf("%s: want an allowlist rejection, got %v", origin, err)
+			continue
+		}
+		if strings.Contains(err.Error(), prepareToken) {
+			t.Errorf("%s: error leaks the webhook token: %v", origin, err)
+		}
 	}
 }
 

@@ -162,8 +162,7 @@ func TestChartGolden(t *testing.T) {
 			setValues: []string{
 				"manager.maxConcurrentReconciles=4",
 				"manager.otlpEndpoint=otel-collector.observability:4317",
-				"manager.logLevel=debug",
-				"manager.extraWebhookHosts={chat.example.com,lan.example.com:8443}",
+				"manager.logLevel=debug", "manager.extraWebhookHosts={chat.example.com,lan.example.com:8443}",
 			},
 		},
 		{

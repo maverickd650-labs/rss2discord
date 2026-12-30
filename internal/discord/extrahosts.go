@@ -30,14 +30,24 @@ func ParseExtraHosts(list string) (ExtraHosts, error) {
 		if entry == "" {
 			continue
 		}
-		u, err := url.Parse("https://" + entry)
-		if err != nil || u.Host != entry || strings.HasSuffix(entry, ":") || !validHostname(u.Hostname()) {
+		u, ok := parseHostEntry(entry)
+		if !ok {
 			return nil, fmt.Errorf("invalid webhook host %q: want a host name or IP address, optionally with a port "+
 				"(chat.example.com or chat.example.com:8443), without a scheme, path or wildcard", entry)
 		}
 		hosts[hostPort(u)] = true
 	}
 	return hosts, nil
+}
+
+// parseHostEntry parses a host or host:port. ok is false if entry has anything
+// more (or less) than that, such as a path or an empty port.
+func parseHostEntry(entry string) (u *url.URL, ok bool) {
+	u, err := url.Parse("https://" + entry)
+	if err != nil || u.Host != entry {
+		return nil, false
+	}
+	return u, !strings.HasSuffix(entry, ":") && validHostname(u.Hostname())
 }
 
 // allows reports whether u's host and port are exactly one of the entries. It

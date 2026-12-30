@@ -335,6 +335,15 @@ func redactURLError(err error) error {
 	return err
 }
 
+// allowedTarget reports whether a webhook URL may be posted to: HTTPS only, on
+// one of Discord's hosts or of the administrator's extra ones.
+func allowedTarget(u *url.URL, extra ExtraHosts) bool {
+	if u.Scheme != "https" {
+		return false
+	}
+	return AllowedWebhookHosts[strings.ToLower(u.Hostname())] || extra.allows(u)
+}
+
 // prepareRequest does all of SendMessage's pure work: validation, Fit, URL
 // parsing, the HTTPS and allowed-host check, the thread query and
 // payload marshalling. It touches neither the network nor a rate limiter, so
@@ -358,8 +367,7 @@ func prepareRequest(webhookURL string, msg Message, extra ExtraHosts) (preparedR
 	if err != nil {
 		return preparedRequest{}, fmt.Errorf("invalid discord webhook URL: %w", redactURLError(err))
 	}
-	if parsedURL.Scheme != "https" ||
-		(!AllowedWebhookHosts[strings.ToLower(parsedURL.Hostname())] && !extra.allows(parsedURL)) {
+	if !allowedTarget(parsedURL, extra) {
 		return preparedRequest{}, fmt.Errorf("discord webhook URL must be an https://discord.com or https://discordapp.com URL, " +
 			"or an https URL on a host the operator allows with --extra-webhook-hosts")
 	}

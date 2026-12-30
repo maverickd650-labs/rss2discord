@@ -111,6 +111,24 @@ func newMetricsServerOptions(metricsAddr string, secureMetrics bool, tlsOpts []f
 	return metricsServerOptions
 }
 
+// metricsTLSOptions returns the metrics server's TLS options: HTTP/2 is off
+// unless enableHTTP2 is set.
+func metricsTLSOptions(enableHTTP2 bool) []func(*tls.Config) {
+	if enableHTTP2 {
+		return nil
+	}
+	// if the enable-http2 flag is false (the default), http/2 should be disabled
+	// due to its vulnerabilities. More specifically, disabling http/2 will
+	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
+	// Rapid Reset CVEs. For more information see:
+	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
+	// - https://github.com/advisories/GHSA-4374-p667-p6c8
+	return []func(*tls.Config){func(c *tls.Config) {
+		setupLog.Info("Disabling HTTP/2")
+		c.NextProtos = []string{"http/1.1"}
+	}}
+}
+
 func main() {
 	var metricsAddr string
 	var metricsCertPath, metricsCertName, metricsCertKey string
@@ -123,7 +141,6 @@ func main() {
 	var watchNamespaces string
 	var watchWebhookSecrets bool
 	var extraWebhookHosts string
-	var tlsOpts []func(*tls.Config)
 	flag.StringVar(&metricsAddr, "metrics-bind-address", "0", "The address the metrics endpoint binds to. "+
 		"Use :8443 for HTTPS or :8080 for HTTP, or leave as 0 to disable the metrics service.")
 	flag.StringVar(&probeAddr, "health-probe-bind-address", ":8081", "The address the probe endpoint binds to.")
@@ -171,22 +188,7 @@ func main() {
 	extraHosts, err := discord.ParseExtraHosts(extraWebhookHosts)
 	exitOnError(err, "Invalid --extra-webhook-hosts")
 
-	// if the enable-http2 flag is false (the default), http/2 should be disabled
-	// due to its vulnerabilities. More specifically, disabling http/2 will
-	// prevent from being vulnerable to the HTTP/2 Stream Cancellation and
-	// Rapid Reset CVEs. For more information see:
-	// - https://github.com/advisories/GHSA-qppj-fm5r-hxr3
-	// - https://github.com/advisories/GHSA-4374-p667-p6c8
-	disableHTTP2 := func(c *tls.Config) {
-		setupLog.Info("Disabling HTTP/2")
-		c.NextProtos = []string{"http/1.1"}
-	}
-
-	if !enableHTTP2 {
-		tlsOpts = append(tlsOpts, disableHTTP2)
-	}
-
-	metricsServerOptions := newMetricsServerOptions(metricsAddr, secureMetrics, tlsOpts,
+	metricsServerOptions := newMetricsServerOptions(metricsAddr, secureMetrics, metricsTLSOptions(enableHTTP2),
 		metricsCertPath, metricsCertName, metricsCertKey)
 
 	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
