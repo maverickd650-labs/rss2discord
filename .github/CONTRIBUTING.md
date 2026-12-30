@@ -15,7 +15,7 @@ mise install
 mise run test
 ```
 
-See `../.mise/config.toml` for the full task list, and the [CLAUDE.md](../CLAUDE.md) "Commands" section
+See `../.mise/config.toml` for the full task list, and the [AGENTS.md](../AGENTS.md) "Commands" section
 for the most commonly used ones. Don't invoke `go test`/`golangci-lint` directly — the `mise`
 tasks wire up codegen, envtest assets, and a custom lint binary first.
 
@@ -28,8 +28,9 @@ tasks wire up codegen, envtest assets, and a custom lint binary first.
 4. `mise run test-e2e` runs against a throwaway Kind cluster it creates and deletes automatically
    — never point it at a real cluster.
 
-See [AGENTS.md](../AGENTS.md) for kubebuilder scaffolding workflows (new APIs/webhooks/controllers)
-and the architectural rationale behind the SSRF guards, status model, and metrics conventions.
+See [AGENTS.md](../AGENTS.md) for the project's working rules, [`.claude/rules/`](../.claude/rules/) for
+the rules of each area (SSRF guards, status, retries, metrics, the chart), and the
+[glossary](../docs/glossary.md) for the terms the controller uses.
 
 ## Security-sensitive paths
 

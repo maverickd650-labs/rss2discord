@@ -80,7 +80,7 @@ tests:
                 webhook URL and the FeedGroup status conditions.
 
   # outcome="render_error" firing continuously must never fire any alert --
-  # it's dashboard-only by design (see CLAUDE.md and T5's observability
+  # it's dashboard-only by design (see .claude/rules/controller.md and T5's observability
   # contract test). Asserting all three alerts stay silent encodes that
   # deliberate omission as a regression test.
   - interval: 1m

@@ -129,8 +129,8 @@ func TestCheckReasons_UnresolvedStringResults(t *testing.T) {
 	}
 }
 
-// TestProductionReasonsAreNamedConstants enforces CLAUDE.md's "every reason
-// string in production code is a const": condition and Event reasons are
+// TestProductionReasonsAreNamedConstants enforces the rule that every reason
+// string in production code is a const (.claude/rules/controller.md): condition and Event reasons are
 // user-visible API (kubectl, Events, dashboards, alerts), so each must be one
 // of the named declarations, never a literal that reaches a reason, however
 // indirectly.

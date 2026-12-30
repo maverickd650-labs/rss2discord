@@ -200,7 +200,7 @@ set -euo pipefail
 
 # The helm/v2-alpha plugin always shells out to `make manifests`, `make
 # generate`, and `make build-installer`, but this project has no Makefile —
-# mise tasks are the only source of truth (see CLAUDE.md). Shim one in for
+# mise tasks are the only source of truth (see AGENTS.md). Shim one in for
 # the duration of this task that just delegates back to mise.
 cat > Makefile <<'MAKEFILE'
 manifests:
@@ -243,7 +243,7 @@ done
 # untouched *only if it already exists*. This repo deliberately deleted it
 # in commit 8ff8029 (its make-based chart testing was folded into the e2e
 # workflow, and everything CI runs must be a `mise run <task>` -- see
-# CLAUDE.md), so on a clean tree the plugin scaffolds a fresh copy of its
+# .claude/rules/ci.md), so on a clean tree the plugin scaffolds a fresh copy of its
 # default make-based workflow as an untracked file. Remove it after every
 # run so a future refresh doesn't require noticing and deleting it by hand.
 kubebuilder edit --plugins=helm/v2-alpha
