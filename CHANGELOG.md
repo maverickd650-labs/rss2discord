@@ -1,5 +1,58 @@
 # Changelog
 
+## [0.21.0](https://github.com/maverickd650-labs/rss2discord/compare/v0.20.0...v0.21.0) (2027-01-02)
+
+
+### Features
+
+* allow webhooks on Discord-compatible servers such as Fluxer ([#523](https://github.com/maverickd650-labs/rss2discord/issues/523)) ([e148dc5](https://github.com/maverickd650-labs/rss2discord/commit/e148dc553f0d7f8e8c27ff23a0c2b2ba8ab5d978))
+* **chart:** pin the released chart's image to its digest ([#516](https://github.com/maverickd650-labs/rss2discord/issues/516)) ([6a00ebc](https://github.com/maverickd650-labs/rss2discord/commit/6a00ebc34c13c82d69b8989d56ca8ab125e80235))
+
+
+### Bug Fixes
+
+* **controller:** never let one feed's values fail the group's status write ([#504](https://github.com/maverickd650-labs/rss2discord/issues/504)) ([d8c5798](https://github.com/maverickd650-labs/rss2discord/commit/d8c5798ebeaef7c049137dd5b5916cfffad123ba))
+* **controller:** stop an entry Discord rejects from blocking its feed ([#503](https://github.com/maverickd650-labs/rss2discord/issues/503)) ([fec5a6e](https://github.com/maverickd650-labs/rss2discord/commit/fec5a6e0618b5779c292289b9f806ae31e213672))
+* **controller:** stop rejected or future-dated entries blocking a feed ([#508](https://github.com/maverickd650-labs/rss2discord/issues/508)) ([2f12a65](https://github.com/maverickd650-labs/rss2discord/commit/2f12a65aaf4d5bf7843cc990edcb169a92acd5d7))
+* **controller:** wait as long as a feed's Retry-After asks ([#507](https://github.com/maverickd650-labs/rss2discord/issues/507)) ([90cea28](https://github.com/maverickd650-labs/rss2discord/commit/90cea2853780ad9734dec24f7c342222b9232264))
+
+
+### Performance Improvements
+
+* hold at most ten feeds in memory per reconcile ([#506](https://github.com/maverickd650-labs/rss2discord/issues/506)) ([30af49c](https://github.com/maverickd650-labs/rss2discord/commit/30af49cc71aaf109830b22322bd87a7b29e1f1e2))
+
+
+### Code Refactoring
+
+* **discord:** split up exchange and prepareRequest ([#524](https://github.com/maverickd650-labs/rss2discord/issues/524)) ([4f5bf73](https://github.com/maverickd650-labs/rss2discord/commit/4f5bf73c5cde135ed9a04abbea99c500363da88f))
+
+
+### Documentation
+
+* rewrite the AI guidance files as short, path-scoped rules ([#525](https://github.com/maverickd650-labs/rss2discord/issues/525)) ([1e4e6fd](https://github.com/maverickd650-labs/rss2discord/commit/1e4e6fdb5dcc23221b9d1f15e2ba65ea43425fe8))
+
+
+### Continuous Integration
+
+* **github-action:** Update action jdx/mise-action (v5.6.2 → v5.7.0) ([#513](https://github.com/maverickd650-labs/rss2discord/issues/513)) ([812c100](https://github.com/maverickd650-labs/rss2discord/commit/812c1004e3ce5f2f2bfcb1fab38e3115a223e85e))
+* **github-action:** Update action jdx/mise-action (v5.7.0 → v5.7.1) ([#518](https://github.com/maverickd650-labs/rss2discord/issues/518)) ([6bd47a8](https://github.com/maverickd650-labs/rss2discord/commit/6bd47a8b06fee6c43605f15f0ae624e2ff0fd66e))
+* **github-action:** Update action jdx/mise-action (v5.7.1 → v5.8.0) ([#522](https://github.com/maverickd650-labs/rss2discord/issues/522)) ([7e62656](https://github.com/maverickd650-labs/rss2discord/commit/7e62656046e4ec05c58974dea6e21f7917c63823))
+* **github-action:** Update action jdx/mise-action (v5.8.0 → v5.9.0) ([#526](https://github.com/maverickd650-labs/rss2discord/issues/526)) ([ab59ece](https://github.com/maverickd650-labs/rss2discord/commit/ab59ece3c09f9fe39d7c1477787989137cf25414))
+
+
+### Miscellaneous Chores
+
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.40.1 → v2.40.2) ([#511](https://github.com/maverickd650-labs/rss2discord/issues/511)) ([00fa8ef](https://github.com/maverickd650-labs/rss2discord/commit/00fa8effea32460bb6c65fd99af7f18f8be99089))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.40.2 → v2.40.3) ([#514](https://github.com/maverickd650-labs/rss2discord/issues/514)) ([74784e0](https://github.com/maverickd650-labs/rss2discord/commit/74784e09a13ea19723e1da7b04e6391969782862))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.40.3 → v2.40.4) ([#517](https://github.com/maverickd650-labs/rss2discord/issues/517)) ([8dd3ca3](https://github.com/maverickd650-labs/rss2discord/commit/8dd3ca394bc13aace18e24b448a29a5d4a629f57))
+* **deps:** Update module github.com/onsi/ginkgo/v2 (v2.40.4 → v2.41.1) ([#521](https://github.com/maverickd650-labs/rss2discord/issues/521)) ([245e5f3](https://github.com/maverickd650-labs/rss2discord/commit/245e5f33c185a11c9a1c6ee2d5361b8574a6a426))
+* **deps:** Update module github.com/onsi/gomega (v1.47.2 → v1.47.3) ([#510](https://github.com/maverickd650-labs/rss2discord/issues/510)) ([92d2963](https://github.com/maverickd650-labs/rss2discord/commit/92d2963a922f863959df966f66635eeac68bbbfe))
+* **deps:** Update module github.com/onsi/gomega (v1.47.3 → v1.47.4) ([#512](https://github.com/maverickd650-labs/rss2discord/issues/512)) ([244ba08](https://github.com/maverickd650-labs/rss2discord/commit/244ba08a05c71e7195b61878f006f279fd297dab))
+* **deps:** Update module github.com/onsi/gomega (v1.47.4 → v1.47.5) ([#515](https://github.com/maverickd650-labs/rss2discord/issues/515)) ([de20ab5](https://github.com/maverickd650-labs/rss2discord/commit/de20ab511addc18468fd47a366835834302e2e54))
+* **deps:** Update module github.com/onsi/gomega (v1.47.5 → v1.47.7) ([#520](https://github.com/maverickd650-labs/rss2discord/issues/520)) ([c103c61](https://github.com/maverickd650-labs/rss2discord/commit/c103c611b6e93356de9a1b0dd7af7564e73c9bd7))
+* **deps:** Update module k8s.io/utils (0fdc4ec → df350c7) ([#519](https://github.com/maverickd650-labs/rss2discord/issues/519)) ([d5ade54](https://github.com/maverickd650-labs/rss2discord/commit/d5ade54fbf24c4413eeb94ac348f97dbc907b435))
+* **github-release:** Update release github:go-gremlins/gremlins (0.10.1 → v0.10.2) ([#509](https://github.com/maverickd650-labs/rss2discord/issues/509)) ([9c5a025](https://github.com/maverickd650-labs/rss2discord/commit/9c5a0258a91612b5804f092788bd345f1156d7fe))
+
 ## [0.20.0](https://github.com/maverickd650-labs/rss2discord/compare/v0.19.2...v0.20.0) (2026-12-23)
 
 
